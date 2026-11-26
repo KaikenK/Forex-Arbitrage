@@ -27,7 +27,7 @@ from backend.core.currency_bias_channels import (
 )
 from backend.core.semantic_apply import currency_index_direction, direction_source
 from backend.core.arbitrage.opportunity_ranker import OpportunityRanker
-from backend.core.arbitrage.opportunity_tracker import OpportunityTracker
+from backend.core.arbitrage.opportunity_tracker import OpportunityTracker, TrackerConfig
 from backend.core.execution.execution_filter import SimulatedExecutionFilter
 
 logger = logging.getLogger(__name__)
@@ -325,8 +325,9 @@ class SemanticEngine:
         currency_bias_client: CurrencyBiasClient | None = None,
         currency_bias: bool | None = None,
         apply_direction: bool = True,
+        tracker_config: TrackerConfig | None = None,
     ):
-        self._tracker = OpportunityTracker()
+        self._tracker = OpportunityTracker(config=tracker_config)
         # False: the direction channel is reported but not subtracted (C43 dashboard, Phase 2).
         self._apply_direction = apply_direction
         self._filter = SimulatedExecutionFilter()

@@ -130,6 +130,20 @@ class TrackerConfig:
     min_detections_for_persistent: int = 3
 
 
+def tracker_config_for_poll_interval(poll_interval_s: Optional[float]) -> TrackerConfig:
+    """Tracker settings for venues that are polled rather than streamed.
+
+    The defaults assume tick feeds (detections milliseconds apart). Polled venues report the same
+    gap once per poll, about one poll interval plus the HTTP round trip apart (~1.4 s at 1 Hz), so a
+    500 ms tolerance split every gap into single detections that "lasted" 0 ms. Three poll intervals
+    of tolerance keep a gap seen on consecutive polls as one opportunity (and survive one slow poll).
+    """
+    if not poll_interval_s or poll_interval_s <= 0:
+        return TrackerConfig()
+    tolerance = max(500, int(round(3 * poll_interval_s * 1000)))
+    return TrackerConfig(gap_tolerance_ms=tolerance, stale_timeout_ms=max(5000, 2 * tolerance))
+
+
 class OpportunityTracker:
     """
     Tracks and aggregates arbitrage opportunities over time.

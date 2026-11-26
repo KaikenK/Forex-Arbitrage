@@ -34,6 +34,7 @@ CURRENCIES = ("USD", "EUR", "GBP", "JPY", "CHF", "INR")
 BUSY_RATIO = 1.5           # news at 1.5x normal or more counts as busy (matches the risk channel's ramp)
 VERY_BUSY_RATIO = 3.0      # the risk penalty saturates at 3x normal
 CALENDAR_TTL_S = 60.0
+NEWS_TTL_S = 2.0
 FOLD_EVERY_S = 5.0         # tick buffers hold minutes, so folding every few seconds loses nothing
 
 
@@ -83,7 +84,8 @@ class UIState:
 
     def __init__(self, ring_size: int = 20000, durations: int = 5000) -> None:
         self.rows: Deque[Dict[str, Any]] = deque(maxlen=ring_size)
-        self._durations: "OrderedDict[str, float]" = OrderedDict()
+        self._durations: "OrderedDict[str, str]" = OrderedDict()       # opportunity id -> gap episode
+        self._episodes: "OrderedDict[str, float]" = OrderedDict()      # gap episode -> longest duration
         self._max_durations = durations
         self._hourly: Dict[tuple, Dict[str, Any]] = {}
         self._day_open: Dict[str, Dict[str, Any]] = {}
@@ -102,18 +104,32 @@ class UIState:
             bucket["gaps"].append(compact["gap_pips"])
 
     def note_scored(self, message: Dict[str, Any]) -> None:
+        """Link each detection to its gap (route + first-seen time) and keep the gap's longest duration.
+
+        The scorer reports, per detection, how long its gap had lasted *so far*; a gap seen on three
+        consecutive polls gives 0, ~1.4 s and ~2.8 s. Every detection of that gap reports the final
+        figure, which is what "how long did this gap last" means to a reader.
+        """
         opp = message.get("opportunity") or {}
+        pers = message.get("persistence") or {}
         oid = opp.get("id")
-        duration = _f((message.get("persistence") or {}).get("duration_ms"))
+        duration = _f(pers.get("duration_ms"))
         if not oid or duration is None:
             return
-        self._durations[oid] = duration
+        episode = "|".join(str(x) for x in (opp.get("type"), opp.get("buy_source"), opp.get("sell_source"),
+                                             ",".join(opp.get("symbols") or []), pers.get("first_seen_ts")))
+        self._durations[oid] = episode
         self._durations.move_to_end(oid)
+        self._episodes[episode] = max(duration, self._episodes.get(episode, 0.0))
+        self._episodes.move_to_end(episode)
         while len(self._durations) > self._max_durations:
             self._durations.popitem(last=False)
+        while len(self._episodes) > self._max_durations:
+            self._episodes.popitem(last=False)
 
     def lasted_ms(self, oid: str) -> Optional[float]:
-        return self._durations.get(oid)
+        episode = self._durations.get(oid)
+        return self._episodes.get(episode) if episode is not None else None
 
     def hourly(self, pair: Optional[str]) -> List[Dict[str, Any]]:
         today = datetime.now(UTC).strftime("%Y-%m-%d")
@@ -312,6 +328,7 @@ class _Timer:
 def build_router(ctx: UIContext) -> APIRouter:
     router = APIRouter(prefix="/ui", tags=["retail-ui"])
     calendar_cache: Dict[str, Any] = {"at": 0.0, "hours": None, "payload": None}
+    news_cache: Dict[str, Any] = {"at": 0.0, "limit": None, "payload": None}
     seeded = {"done": False}
     folder: Dict[str, Any] = {"task": None}
 
@@ -469,6 +486,11 @@ def build_router(ctx: UIContext) -> APIRouter:
     @router.get("/news")
     async def news(response: Response, limit: int = 80) -> Dict[str, Any]:
         timer = _Timer()
+        # the heaviest /ui route (merges every pair's history and tags currencies); news changes
+        # on a scale of minutes, so a short cache serves every open tab from one computation
+        if time.time() - news_cache["at"] < NEWS_TTL_S and news_cache["limit"] == limit:
+            timer.header(response, "cache")
+            return news_cache["payload"]
         try:
             bias = await ctx.currency_bias()
         except Exception:
@@ -492,6 +514,7 @@ def build_router(ctx: UIContext) -> APIRouter:
                           "level": news_level(_f(((v or {}).get("event_risk") or {}).get("risk_ratio")))}
                       for p, v in ((bias or {}).get("pairs") or {}).items()},
         }
+        news_cache.update(at=time.time(), limit=limit, payload=out)
         timer.header(response)
         return out
 

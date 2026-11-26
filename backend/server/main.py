@@ -559,6 +559,7 @@ async def _start_live(setup) -> None:
     # never touches). Reuses this process's bridge and currency-bias client.
     from backend.core.redis_client import redis_client as _redis
     from backend.core.semantic_engine import LiveNewsBiasClient, SemanticEngine
+    from backend.core.arbitrage.opportunity_tracker import tracker_config_for_poll_interval
     from backend.server.inprocess_scorer import InProcessScorer
 
     def _scoring_engine(publish):
@@ -569,7 +570,10 @@ async def _start_live(setup) -> None:
                                   bridge=sentiment_bridge, direction_lookup=currency_bias_client.cached),
                               publisher=publish, currency_bias_client=currency_bias_client,
                               currency_bias=True if shadow else None,
-                              apply_direction=False if shadow else True)
+                              apply_direction=False if shadow else True,
+                              # venues are polled (live and recorded replays alike): see the helper
+                              tracker_config=tracker_config_for_poll_interval(
+                                  float(os.environ.get("ARBEX_SPOT_POLL_INTERVAL", "1.0"))))
 
     async def _broadcast_scored(message):
         try:
@@ -2591,6 +2595,28 @@ async def websocket_sources(websocket: WebSocket, symbol: str):
         return
     
     await websocket_sources_endpoint(websocket, symbol)
+
+
+@app.websocket("/ws/ui")
+async def websocket_ui(websocket: WebSocket):
+    """Retail dashboard stream: venue ticks only, compact ({s, v, b, a, t}), plus a heartbeat.
+
+    /ws/dashboard also carries order books, stats and state updates that the retail screens do not
+    use (about half its messages), so the retail app listens here instead.
+    """
+    await websocket.accept()
+    channel = "ui:ticks"
+    ws_manager.connections[channel].add(websocket)
+    try:
+        while True:
+            try:
+                await asyncio.wait_for(websocket.receive_text(), timeout=30.0)
+            except asyncio.TimeoutError:
+                await websocket.send_text('{"type":"heartbeat"}')
+    except WebSocketDisconnect:
+        pass
+    finally:
+        ws_manager.disconnect(websocket, channel)
 
 
 @app.websocket("/ws/dashboard")

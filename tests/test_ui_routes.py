@@ -95,12 +95,16 @@ def test_snapshot_shape_and_timing_header():
 def test_opportunities_rows_hourly_and_lasted():
     rows = [_row(i, penalty=0.03 if i % 2 else 0.0) for i in range(10)]
     client, state = _client(rows=rows)
-    state.note_scored({"opportunity": {"id": rows[0]["id"]}, "persistence": {"duration_ms": 1600}})
+    # one gap seen on three polls: every detection reports the gap's final duration
+    for i, dur in ((2, 0), (1, 1400), (0, 2800)):
+        state.note_scored({"opportunity": {"id": rows[i]["id"], "type": "cross_source", "buy_source": "a", "sell_source": "b",
+                                           "symbols": ["EURUSD"]}, "persistence": {"duration_ms": dur, "first_seen_ts": 111}})
     body = client.get("/ui/opportunities?pair=EUR/USD").json()
     assert body["summary"]["count"] == 10 and body["summary"]["share_penalised"] == 0.5
     assert sum(h["count"] for h in body["hourly"]) == 10
     lasted = {r["id"]: r["lasted_ms"] for r in body["rows"]}
-    assert lasted[rows[0]["id"]] == 1600
+    assert lasted[rows[0]["id"]] == lasted[rows[1]["id"]] == lasted[rows[2]["id"]] == 2800
+    assert lasted[rows[3]["id"]] is None
     assert client.get("/ui/opportunities?pair=USD/JPY").json()["summary"]["count"] == 0
     newest = max(r["timestamp_ms"] for r in rows)
     # rows are 1 s apart: the newest three are within 2.5 s of the newest

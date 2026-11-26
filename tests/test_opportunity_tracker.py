@@ -150,3 +150,35 @@ class TestPersistenceClassification:
         assert "persistence_class" in d
         assert "detection_count" in d
         assert "stability_score" in d
+
+
+class TestPolledVenueTolerance:
+    """Polled venues see a gap once per poll (~1.4 s apart at 1 Hz): it must stay one opportunity."""
+
+    def _feed(self, tracker, times_s):
+        tracked = None
+        for t in times_s:
+            with patch("backend.core.arbitrage.opportunity_tracker.time.time", return_value=t):
+                tracked = tracker.update(make_opportunity())
+        return tracked
+
+    def test_default_tolerance_splits_polled_detections(self):
+        tracked = self._feed(OpportunityTracker(), [1000.0, 1001.4, 1002.8])
+        assert tracked.cumulative_duration_ms == 0          # the bug the helper fixes
+
+    def test_poll_interval_config_keeps_consecutive_polls_together(self):
+        from backend.core.arbitrage.opportunity_tracker import tracker_config_for_poll_interval
+        config = tracker_config_for_poll_interval(1.0)
+        assert config.gap_tolerance_ms == 3000 and config.stale_timeout_ms == 6000
+        tracked = self._feed(OpportunityTracker(config=config), [1000.0, 1001.4, 1002.8])
+        assert tracked.detection_count == 3 and tracked.cumulative_duration_ms == 2800
+        assert tracked.persistence_class == PersistenceClass.PERSISTENT
+
+    def test_gap_longer_than_tolerance_starts_over(self):
+        from backend.core.arbitrage.opportunity_tracker import tracker_config_for_poll_interval
+        tracked = self._feed(OpportunityTracker(config=tracker_config_for_poll_interval(1.0)), [1000.0, 1001.4, 1005.0])
+        assert tracked.cumulative_duration_ms == 1400       # the 3.6 s break is not counted as lasting
+
+    def test_no_interval_keeps_tick_feed_defaults(self):
+        from backend.core.arbitrage.opportunity_tracker import tracker_config_for_poll_interval
+        assert tracker_config_for_poll_interval(None) == TrackerConfig()
