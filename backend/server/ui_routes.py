@@ -523,7 +523,8 @@ def _merged_news(ctx: UIContext, limit: int, baselines: Dict[str, Optional[float
             history = []
         for item in history:
             feed = item.get("feed") or {}
-            key = str(item.get("event_id") or feed.get("url") or feed.get("headline"))
+            # one entry per headline: feeds re-issue the same story under new ids
+            key = " ".join(str(feed.get("headline") or item.get("event_id") or "").lower().split())
             entry = merged.get(key)
             if entry is None:
                 entry = merged[key] = {

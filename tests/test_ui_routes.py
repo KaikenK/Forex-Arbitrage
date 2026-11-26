@@ -44,7 +44,8 @@ class FakeBridge:
                      "publisher_time": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(now - 300))},
             "pair_scores": {"EUR/USD": {"magnitude": 0.0024, "basis": "news"}, "USD/JPY": {"magnitude": 0.001}},
         }
-        return {"items": [item]}
+        repeat = {**item, "event_id": "e1-copy"}     # same story re-issued under a new id
+        return {"items": [item, repeat]}
 
 
 def _client(bridge=None, rows=()):
@@ -142,6 +143,7 @@ def test_calendar_proxy_and_clean_failure():
 def test_news_merges_scores_tags_currencies_and_levels():
     client, _ = _client()
     body = client.get("/ui/news").json()
+    assert len(body["items"]) == 1          # the re-issued copy is merged into one headline
     item = body["items"][0]
     assert item["currencies"] == ["EUR"] and item["relevant_pairs"] == ["EUR/USD"]
     assert item["pairs"]["EUR/USD"]["expected_move_bps"] == 24.0
