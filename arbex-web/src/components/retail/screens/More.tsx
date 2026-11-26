@@ -1,0 +1,214 @@
+'use client';
+
+import Link from 'next/link';
+import { useMemo, useState } from 'react';
+import { useRetail, liveMid } from '@/lib/retail/store';
+import { API_BASE, decimals, symOf } from '@/lib/retail/api';
+import { useInterest } from '@/lib/retail/live';
+import { PairChart, ReactionSpeed } from '../charts';
+import { Chip, GLOSS, Icon, Term, ago, hhmm, levelName, levelRank, levelTone, minutesText } from '../ui';
+import { impactLabel } from './shared';
+import { pairSentence, useNow } from './Market';
+
+const PAIRS = ['EUR/USD', 'GBP/USD', 'USD/JPY', 'USD/CHF'];
+
+// ------------------------------------------------------------------------------------------------
+export function PairsScreen() {
+  const pair = useRetail((s) => s.pair);
+  const set = useRetail((s) => s.set);
+  const p = useRetail((s) => s.snapshot?.pairs.find((x) => x.pair === pair));
+  const bars = useRetail((s) => s.bars[symOf(pair)]);
+  const quotes = useRetail((s) => s.quotes[symOf(pair)]);
+  const news = useRetail((s) => s.news);
+  const cal = useRetail((s) => s.calendar);
+  const now = useNow(5000);
+  const mid = liveMid(quotes) ?? p?.mid ?? null;
+  const items = useMemo(() => (news?.items || []).filter((a) => a.relevant_pairs.includes(pair)), [news, pair]);
+  const headlines = items.filter((a) => a.received_ms).map((a) => ({ atMs: a.received_ms!, tone: levelTone(a.level) || 'calm', title: `${hhmm(a.received_ms)} ${a.headline}` }));
+  const [b, q] = pair.split('/');
+  const releases = (cal?.releases || []).filter((r) => (r.currency === b || r.currency === q) && r.impact?.toLowerCase().startsWith('high'));
+  const next = releases.filter((r) => Date.parse(r.utc) > now).sort((x, y) => Date.parse(x.utc) - Date.parse(y.utc))[0];
+  const lr = p?.news.last_release;
+  const marks = lr?.minutes_ago != null && lr.event ? [{ atMs: now - lr.minutes_ago * 60_000, label: lr.event }] : [];
+  const change = p?.open && mid ? (mid - p.open.mid) / p.open.mid * 100 : null;
+  const lv = levelRank(p?.news.level);
+  return (
+    <main className="main">
+      <div className="header"><div className="title"><h1>{pair}</h1><p className="sub">How the news has moved with the price today.</p></div>
+        <div className="tabs">{PAIRS.map((x) => <button key={x} className={`tab ${x === pair ? 'on' : ''}`} onClick={() => set({ pair: x })}>{x}</button>)}</div></div>
+      <div className="grid g4">
+        <div className="card stat"><div className="lbl">Price now</div><div className="val num">{mid ? mid.toFixed(decimals(pair)) : '—'}</div><div className="cap">{change != null ? `${change >= 0 ? '+' : '−'}${Math.abs(change).toFixed(2)}% since ${hhmm(p?.open?.ts_ms)}` : 'waiting for prices'}</div></div>
+        <div className="card stat"><div className="lbl">News activity</div><div className="val num" style={{ color: `var(--${levelTone(p?.news.level) || 'text'})` }}>{p?.news.ratio != null ? `${p.news.ratio.toFixed(1)}×` : '—'}</div><div className="cap">{p?.news.ratio != null ? `${levelName(p.news.level)}, compared with normal` : 'Still learning what normal is'}</div></div>
+        <div className="card stat"><div className="lbl">Expected move, next hour</div><div className="val num">{p?.news.expected_move_bps != null ? `${p.news.expected_move_bps.toFixed(0)} bps` : '—'}</div><div className="cap">{p?.news.normal_move_bps != null ? `Normal is about ${p.news.normal_move_bps.toFixed(0)} bps` : 'model estimate of size, not direction'}</div></div>
+        <div className="card stat"><div className="lbl">Next big release</div><div className="val" style={{ fontSize: 18, margin: '6px 0' }}>{next ? `${next.currency} ${next.event}` : '—'}</div><div className="cap">{next ? `in ${minutesText((Date.parse(next.utc) - now) / 60000)}` : 'none this week for these currencies'}</div></div>
+      </div>
+      <div className="grid split">
+        <div className="card"><div className="card-head"><div><h3>Price and news, today</h3><p className="lead">Circles mark headlines about {pair} (colour = expected move size). Shaded periods had unusually many headlines; the bars underneath count them.</p></div><Chip>{bars?.bars.length ? `${hhmm(bars.bars[0][0])} – now` : 'building'}</Chip></div>
+          <PairChart bars={bars?.bars || []} headlines={headlines} releases={marks} />
+          <div className="legend"><span><i className="line" style={{ background: 'var(--accent)' }} />{pair} price ({bars?.venue === 'truefx' ? 'TrueFX' : bars?.venue || 'venue'})</span><span><i className="round" style={{ border: '2px solid var(--busy)', background: 'transparent' }} />Headline</span><span><i style={{ background: 'var(--busy-soft)' }} />More headlines than usual</span><span><i className="line" style={{ background: 'var(--release)' }} />Release</span></div></div>
+        <div className="stack">
+          <div className="card"><h3>Right now</h3><p className="lead" style={{ marginBottom: 12 }}>{p ? pairSentence(p) : 'Loading…'}</p>
+            <div className="row"><span className="small" style={{ color: 'var(--text-2)', fontWeight: 500 }}>News activity</span><span className="grow" /><Chip tone={levelTone(p?.news.level)}>{p?.news.ratio != null ? `${levelName(p.news.level)} · ${p.news.ratio.toFixed(1)}×` : 'Learning'}</Chip></div>
+            <div className="meter"><i className={lv >= 1 ? 'on1' : ''} /><i className={lv >= 2 ? 'on2' : ''} /><i className={lv >= 3 ? 'on3' : ''} /></div>
+            <div className="note" style={{ marginTop: 4 }}>Busy news means bigger moves are likely, in either direction. Arbex trusts {pair} price gaps a little less until it calms down.</div></div>
+          <div className="card list"><div className="list-head"><h3>Latest {pair} headlines</h3></div>
+            {items.slice(0, 5).map((a) => (
+              <Link key={a.id} href="/news" className="article" style={{ gridTemplateColumns: '44px minmax(0,1fr)', color: 'inherit' }} onClick={() => set({ articleId: a.id, panelOpen: true })}>
+                <span className="t num">{hhmm(a.received_ms)}</span><span><span className="h">{a.headline}</span><span style={{ display: 'block', marginTop: 6 }}><Chip tone={levelTone(a.level)}>{impactLabel(a)}</Chip></span></span></Link>))}
+            {!items.length && <div className="empty">No headlines about {pair} in the recent feed.</div>}</div>
+        </div>
+      </div>
+      <div className="card"><h3>What usually happens on news like today’s</h3><p className="lead" style={{ marginBottom: 12 }}>From Arbex’s research on 2018–2025 history.</p>
+        <div className="grid g3">
+          <div className="step"><b className="num" style={{ fontSize: 22 }}>1 min</b><p>Prices finish reacting to a big release within about one minute, then stay at the new level.</p></div>
+          <div className="step"><b className="num" style={{ fontSize: 22 }}>49%</b><p>How often the direction of a move could be guessed from a news article: no better than a coin flip.</p></div>
+          <div className="step"><b className="num" style={{ fontSize: 22 }}>More news → bigger moves</b><p>Busy half-hours are followed by larger price moves. This held on 18 months of new data too.</p></div>
+        </div></div>
+    </main>
+  );
+}
+
+// ------------------------------------------------------------------------------------------------
+export function ReleasesScreen() {
+  const cal = useRetail((s) => s.calendar);
+  const now = useNow(15_000);
+  const upcoming = useMemo(() => (cal?.releases || []).filter((r) => Date.parse(r.utc) > now - 600_000).sort((a, b) => Date.parse(a.utc) - Date.parse(b.utc)), [cal, now]);
+  const high = upcoming.filter((r) => r.impact?.toLowerCase().startsWith('high'));
+  const next = high.find((r) => Date.parse(r.utc) > now);
+  const day = (ms: number) => { const d = new Date(ms), t = new Date(now); const diff = Math.round((new Date(d.toDateString()).getTime() - new Date(t.toDateString()).getTime()) / 86_400_000); return diff === 0 ? 'TODAY' : diff === 1 ? 'TOMORROW' : d.toLocaleDateString(undefined, { weekday: 'long' }).toUpperCase(); };
+  return (
+    <main className="main">
+      <div className="header"><div className="title"><h1>Releases</h1><p className="sub">Scheduled economic numbers that move currencies. Prices react within about a minute, so Arbex is extra careful from 15 minutes before to 10 minutes after each big one.</p></div><Chip tone="release">{`${high.length} high-impact this week`}</Chip></div>
+      {next && <div className="banner"><Icon name="bolt" /><div className="txt"><b>Next: {next.currency} {next.event} in {minutesText((Date.parse(next.utc) - now) / 60000)}</b><p>{next.forecast ? `Expected ${next.forecast}${next.previous ? `, previous ${next.previous}` : ''}. ` : ''}A big surprise usually moves prices within the first minute.</p></div><Chip tone="release">{`${new Date(next.utc).toISOString().slice(11, 16)} UTC`}</Chip></div>}
+      <div className="card list"><div className="list-head"><h3>Coming up</h3><Chip>{cal?.available === false ? 'Calendar unavailable' : 'Times in your time zone'}</Chip></div>
+        <div className="table-wrap"><table><thead><tr><th>Time</th><th>Release</th><th className="hide-sm">Expected</th><th className="hide-sm">Previous</th><th>Impact</th><th style={{ textAlign: 'right' }}>When</th></tr></thead><tbody>
+          {upcoming.slice(0, 60).map((r, i, arr) => {
+            const ms = Date.parse(r.utc), d = day(ms), head = i === 0 || day(Date.parse(arr[i - 1].utc)) !== d;
+            const mins = (ms - now) / 60000, isHigh = r.impact?.toLowerCase().startsWith('high');
+            return [head ? <tr key={`d${i}`}><td colSpan={6} className="group" style={{ padding: '8px 16px' }}>{d}</td></tr> : null,
+              <tr key={i}><td className="num">{hhmm(ms)}</td><td><div className="row"><Chip>{r.currency}</Chip><b style={{ fontWeight: 500 }}>{r.event}</b></div></td>
+                <td className="num hide-sm">{r.forecast || '—'}</td><td className="num hide-sm muted">{r.previous || '—'}</td>
+                <td><Chip tone={isHigh ? 'release' : ''}>{r.impact || '—'}</Chip></td>
+                <td style={{ textAlign: 'right' }}><Chip tone={mins > 0 && mins < 60 ? 'release' : ''}>{mins <= 0 ? 'just out' : mins < 60 * 24 ? `in ${minutesText(mins)}` : new Date(ms).toLocaleDateString(undefined, { weekday: 'short' })}</Chip></td></tr>];
+          })}
+          {!upcoming.length && <tr><td colSpan={6} className="muted">{cal ? cal.detail || 'No releases in the calendar for the rest of the week.' : 'Loading the calendar…'}</td></tr>}
+        </tbody></table></div></div>
+      <div className="grid g2">
+        <div className="card"><h3>How fast do prices react?</h3><p className="lead" style={{ marginBottom: 12 }}>Average move after US releases, 2018–2025 (Arbex research). The whole move happens in the first minute, then holds for two hours.</p>
+          <ReactionSpeed /><div className="note">That is why an article written 20 minutes after a release cannot tell you where the price goes next: the reaction is already in the price.</div></div>
+        <div className="card"><h3>Which releases move prices most?</h3><p className="lead" style={{ marginBottom: 16 }}>Average size of the move one minute after a surprise, US releases 2018–2025.</p>
+          {([['Inflation (CPI, PPI)', 17.3, 'vbusy'], ['Employment (payrolls, claims)', 7.6, 'busy'], ['Growth (GDP, retail sales)', 5.4, 'calm']] as const).map(([n, v, t]) => (
+            <div key={n} style={{ marginBottom: 16 }}><div className="row" style={{ marginBottom: 6 }}><b style={{ fontWeight: 500 }}>{n}</b><span className="grow" /><span className="num" style={{ fontWeight: 700 }}>{v} <Term word="bps" def={GLOSS.bps} /></span></div>
+              <div className="bar" style={{ height: 12, borderRadius: 6 }}><i style={{ width: `${v / 18 * 100}%`, background: `var(--${t})`, borderRadius: 6 }} /></div></div>))}
+          <p className="small muted" style={{ margin: '6px 0 0' }}>Size, not direction: a bigger surprise means a bigger jump, and the jump is over within about a minute.</p></div>
+      </div>
+    </main>
+  );
+}
+
+// ------------------------------------------------------------------------------------------------
+export function ConnectScreen() {
+  const pairs = useRetail((s) => s.snapshot?.pairs);
+  const now = useNow(2000);
+  const venues = useMemo(() => {
+    const m = new Map<string, { n: number; healthy: number; age: number | null }>();
+    for (const p of pairs || []) for (const v of p.venues) {
+      const e = m.get(v.venue) || { n: 0, healthy: 0, age: null };
+      e.n++; if (v.healthy) e.healthy++;
+      if (v.age_ms != null) e.age = e.age == null ? v.age_ms : Math.min(e.age, v.age_ms);
+      m.set(v.venue, e);
+    }
+    return m;
+  }, [pairs]);
+  const card = (key: string, name: string, letter: string, color: string, desc: string) => {
+    const v = venues.get(key);
+    const ok = !!v && v.healthy > 0;
+    return (
+      <div className="venue-card" key={key}><div className="logo-sq" style={{ background: color }}>{letter}</div>
+        <div style={{ flex: 1 }}><b>{name}</b><div className="small muted">{v ? `${v.healthy} of ${v.n} pairs healthy · last quote ${((v.age ?? 0) / 1000).toFixed(1)} s ago` : desc}</div></div>
+        <Chip tone={ok ? 'up' : v ? 'busy' : ''}>{ok ? 'Connected' : v ? 'Delayed' : 'Not connected'}</Chip></div>
+    );
+  };
+  return (
+    <main className="main" style={{ maxWidth: 1100 }}>
+      <div className="header"><div className="title"><h1>Connect venues</h1><p className="sub">Arbex compares prices between the venues you connect. Keys are read-only: Arbex can see prices, it can never trade or move money.</p></div><span className="small muted">checked {ago(now - 1000, now)}</span></div>
+      <div className="grid g3">
+        {card('kraken', 'Kraken', 'K', 'var(--kraken)', 'Public prices, no key needed')}
+        {card('truefx', 'TrueFX', 'T', 'var(--truefx)', 'Indicative prices, no key needed')}
+        {card('upstox', 'Upstox (NSE/BSE)', 'U', '#7A5AF8', 'Adds USD/INR currency futures')}
+      </div>
+      <div className="grid split-420">
+        <div className="card">
+          <div className="stepper" style={{ marginBottom: 20 }}><span className="s on"><i>1</i>Choose venue</span><span className="line" /><span className="s"><i>2</i>Paste read-only key</span><span className="line" /><span className="s"><i>3</i>Test</span></div>
+          <div className="field"><label>Venue</label><select disabled><option>Upstox (NSE/BSE currency futures)</option></select></div>
+          <div className="field"><label>API key</label><input placeholder="Paste your read-only API key" autoComplete="off" disabled /><span className="hint">Create a key with “read market data” permission only. Never use a key that can trade or withdraw.</span></div>
+          <div className="note" style={{ marginTop: 0 }}>Adding keys from the browser arrives in the next release. Kraken and TrueFX need no key; Upstox is set up by the operator today.</div>
+        </div>
+        <div className="card"><div className="row" style={{ marginBottom: 10 }}><Icon name="shield" /><h3>Your keys stay safe</h3></div>
+          {['Read-only: Arbex never places trades or moves money.', 'Keys are only used to read prices.', 'You can disconnect a venue at any time; its key is deleted.', 'Opportunities shown are information, not advice.'].map((t) => (
+            <div key={t} className="row small" style={{ color: 'var(--text-2)', marginBottom: 8, alignItems: 'flex-start' }}><span className="dot" style={{ marginTop: 5 }} />{t}</div>))}</div>
+      </div>
+    </main>
+  );
+}
+
+// ------------------------------------------------------------------------------------------------
+type Leg = { id: string; symbol: string; provider: string; bid: number | null; ask: number | null; age_ms: number | null; healthy: boolean; spread_pips: number | null };
+type Hub = { name: string; running: boolean; polls: number; errors: number; last_latency_ms: number | null; poll_interval_s: number | null };
+
+export function StatusScreen() {
+  useInterest('status');
+  const ls = useRetail((s) => s.liveStatus) as { mode?: string; legs?: Leg[]; hubs?: Record<string, Hub>; opportunities_seen?: number; recorded_rows?: number; error?: string } | null;
+  const metrics = useRetail((s) => s.semMetrics) as { available?: boolean; metrics?: { metrics?: { timings_ms?: Record<string, { p50: number; p95: number; count: number }>; history_size?: number; last_analysis_at?: string } } } | null;
+  const sem = useRetail((s) => s.semStatus) as { news_stream?: { available?: boolean; last_latency_ms?: number; last_success_at?: string }; runtime?: { finbert_enabled?: boolean } } | null;
+  const perf = useRetail((s) => s.perf);
+  const ws = useRetail((s) => s.wsConnected);
+  const lastTick = useRetail((s) => s.lastTickAt);
+  const [confirm, setConfirm] = useState<string | null>(null);
+  const now = useNow(1000);
+  const legs = ls?.legs || [];
+  const healthy = legs.filter((l) => l.healthy).length;
+  const timings = metrics?.metrics?.metrics?.timings_ms || {};
+  const tickAges = typeof window !== 'undefined' ? window.__arbexPerf?.tickAgeMs || [] : [];
+  const p = (xs: number[], q: number) => { if (!xs.length) return null; const s = xs.slice().sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(s.length * q))]; };
+  return (
+    <main className="main">
+      <div className="header"><div className="title"><h1>System status</h1><p className="sub">Is everything Arbex depends on working right now, and how fast is it?</p></div>
+        <Chip tone={healthy === legs.length && legs.length && ws ? 'up' : 'busy'}>{healthy === legs.length && legs.length && ws ? 'All systems normal' : 'Check below'}</Chip></div>
+      <div className="grid g4">
+        <div className="card stat"><div className="lbl">Price feeds</div><div className="val" style={{ fontSize: 22, margin: '4px 0' }}>{legs.length ? `${healthy} of ${legs.length}` : '—'}</div><div className="cap">{ls?.error ? ls.error : 'venue legs healthy'}</div></div>
+        <div className="card stat"><div className="lbl">News service</div><div className="val" style={{ fontSize: 22, margin: '4px 0' }}>{sem?.news_stream?.available ? 'Live' : sem ? 'Unavailable' : '—'}</div><div className="cap">{sem?.runtime?.finbert_enabled ? 'FinBERT on' : 'keyword scorer'} · {metrics?.metrics?.metrics?.history_size ?? '—'} analysed</div></div>
+        <div className="card stat"><div className="lbl">Live stream to this page</div><div className="val" style={{ fontSize: 22, margin: '4px 0' }}>{ws ? 'Connected' : 'Reconnecting'}</div><div className="cap">last price {lastTick ? ago(lastTick, now) : '—'}</div></div>
+        <div className="card stat"><div className="lbl">Data source</div><div className="val" style={{ fontSize: 22, margin: '4px 0', textTransform: 'capitalize' }}>{ls?.mode || '—'}</div><div className="cap">{ls?.recorded_rows != null ? `${ls.recorded_rows.toLocaleString()} quotes recorded` : ''}</div></div>
+      </div>
+      <div className="card list"><div className="list-head"><h3>Venue prices</h3><Chip>Updated every 3 s</Chip></div>
+        <div className="table-wrap"><table><thead><tr><th>Venue</th><th>Pair</th><th>Bid</th><th>Ask</th><th>Spread</th><th>Quote age</th><th style={{ textAlign: 'right' }}>Status</th></tr></thead><tbody>
+          {legs.map((l) => { const pair = `${l.symbol.slice(0, 3)}/${l.symbol.slice(3)}`, slow = (l.age_ms ?? 0) > 2000; return (
+            <tr key={l.id}><td><span className="dot" style={{ background: `var(--${l.provider === 'kraken' ? 'kraken' : 'truefx'})` }} />{l.provider === 'truefx' ? 'TrueFX' : l.provider}</td><td><b style={{ fontWeight: 500 }}>{pair}</b></td>
+              <td className="num">{l.bid?.toFixed(decimals(pair)) ?? '—'}</td><td className="num">{l.ask?.toFixed(decimals(pair)) ?? '—'}</td><td className="num muted">{l.spread_pips != null ? `${l.spread_pips.toFixed(1)} pips` : '—'}</td>
+              <td className="num" style={slow ? { color: 'var(--busy)' } : undefined}>{l.age_ms != null ? `${(l.age_ms / 1000).toFixed(1)} s` : '—'}</td>
+              <td style={{ textAlign: 'right' }}><Chip tone={!l.healthy ? 'down' : slow ? 'busy' : 'up'}>{!l.healthy ? 'Paused' : slow ? 'Slow' : 'Healthy'}</Chip></td></tr>); })}
+          {!legs.length && <tr><td colSpan={7} className="muted">{ls?.error || 'Loading…'}</td></tr>}
+        </tbody></table></div></div>
+      <div className="grid g2">
+        <div className="card list"><div className="list-head"><h3>Speed: this page</h3><Chip>measured in your browser</Chip></div>
+          <table><thead><tr><th>Data</th><th>Last</th><th>p95</th><th>Server</th><th>Requests</th></tr></thead><tbody>
+            {Object.entries(perf).sort().map(([k, v]) => <tr key={k}><td>{k}</td><td className="num">{v.ms.toFixed(0)} ms</td><td className="num">{v.p95 != null ? `${v.p95.toFixed(0)} ms` : '—'}</td><td className="num muted">{v.serverMs != null ? `${v.serverMs.toFixed(1)} ms` : '—'}</td><td className="num muted">{v.n}{v.errors ? ` (${v.errors} failed)` : ''}</td></tr>)}
+            <tr><td>price tick age on arrival</td><td className="num">{p(tickAges, 0.5)?.toFixed(0) ?? '—'} ms</td><td className="num">{p(tickAges, 0.95)?.toFixed(0) ?? '—'} ms</td><td className="num muted">—</td><td className="num muted">{tickAges.length}</td></tr>
+          </tbody></table></div>
+        <div className="card list"><div className="list-head"><h3>Speed: news service</h3><Chip>per headline</Chip></div>
+          <table><thead><tr><th>Stage</th><th>p50</th><th>p95</th><th>Count</th></tr></thead><tbody>
+            {Object.entries(timings).map(([k, v]) => <tr key={k}><td>{k.replace(/_/g, ' ')}</td><td className="num">{v.p50?.toFixed(1)} ms</td><td className="num">{v.p95?.toFixed(1)} ms</td><td className="num muted">{v.count}</td></tr>)}
+            {!Object.keys(timings).length && <tr><td colSpan={4} className="muted">{metrics?.available === false ? 'News service metrics unavailable' : 'Loading…'}</td></tr>}
+            {(ls?.hubs ? Object.values(ls.hubs) : []).map((h) => <tr key={h.name}><td>{h.name} price poll</td><td className="num">{h.last_latency_ms?.toFixed(0) ?? '—'} ms</td><td className="num muted">every {h.poll_interval_s ?? '—'} s</td><td className="num muted">{h.polls}{h.errors ? ` (${h.errors} errors)` : ''}</td></tr>)}
+          </tbody></table></div>
+      </div>
+      <div className="card"><h3>Data source</h3><p className="lead" style={{ marginBottom: 14 }}>Switching the source stops live recording, so it sits behind a confirmation.</p>
+        <div className="tabs">{[['live', 'Live prices'], ['replay', 'Replay a recorded day'], ['synthetic', 'Practice data']].map(([m, t]) => <button key={m} className={`tab ${ls?.mode === m ? 'on' : ''}`} onClick={() => ls?.mode !== m && setConfirm(m)}>{t}</button>)}</div></div>
+      {confirm && <div className="modal-bg" onClick={() => setConfirm(null)}><div className="modal" onClick={(e) => e.stopPropagation()}><h3>Switch the data source?</h3>
+        <p className="sub" style={{ marginBottom: 18 }}>This stops recording live prices until you switch back. Opportunities on screen will come from the new source.</p>
+        <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn ghost" onClick={() => setConfirm(null)}>Cancel</button>
+          <button className="btn" onClick={async () => { const m = confirm; setConfirm(null); await fetch(`${API_BASE}/feeds/mode`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode: m }) }); }}>Switch source</button></div></div></div>}
+    </main>
+  );
+}

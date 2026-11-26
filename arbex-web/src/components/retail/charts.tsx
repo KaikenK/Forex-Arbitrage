@@ -1,0 +1,221 @@
+// Plain-SVG charts for the retail screens (no chart library: nothing extra to download, instant paint).
+// All colours are CSS variables, so light and dark themes switch without re-rendering.
+import { memo, type ReactNode } from 'react';
+import type { OppRow, Hourly } from '@/lib/retail/api';
+import type { Quote } from '@/lib/retail/store';
+import { hhmm } from './ui';
+
+const svgProps = (w: number, h: number) => ({ viewBox: `0 0 ${w} ${h}`, width: '100%', style: { display: 'block', overflow: 'visible' as const }, role: 'img' });
+const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+const toneVar = (t: string) => `var(--${t})`;
+
+export const Sparkline = memo(function Sparkline({ values, w = 264, h = 56 }: { values: number[]; w?: number; h?: number }) {
+  if (values.length < 2) return <div className="spark-empty" style={{ height: h }}>Collecting prices…</div>;
+  const lo = Math.min(...values), hi = Math.max(...values), span = hi - lo || 1;
+  const pts = values.map((v, i) => `${(i / (values.length - 1) * w).toFixed(1)},${(h - 5 - (v - lo) / span * (h - 10)).toFixed(1)}`).join(' ');
+  return <svg {...svgProps(w, h)}><polyline points={pts} fill="none" stroke="var(--accent)" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" /></svg>;
+});
+
+/** Headlines per 5 minutes (bars) against the size of the price move in each 5 minutes (line). */
+export const NewsVsMovement = memo(function NewsVsMovement({ counts, moves, endMs, annotations = [] }: {
+  counts: number[]; moves: (number | null)[]; endMs: number; annotations?: { atMs: number; label: string; tone: string }[];
+}) {
+  const W = 700, H = 230, top = 40, n = counts.length, step = W / n, bw = Math.max(6, step * 0.62);
+  const maxC = Math.max(4, ...counts) * 1.15, mv = moves.filter((m): m is number => m != null), maxM = Math.max(2, ...mv) * 1.15;
+  const yC = (c: number) => H - 10 - (H - 10 - top) * c / maxC, yM = (m: number) => H - 10 - (H - 10 - top) * m / maxM;
+  const startMs = endMs - n * 300_000;
+  const xAt = (ms: number) => (ms - startMs) / (n * 300_000) * W;
+  const avg = counts.reduce((a, b) => a + b, 0) / Math.max(1, counts.length);
+  const linePts = moves.map((m, i) => (m == null ? null : `${i * step + step / 2},${yM(m)}`)).filter(Boolean).join(' ');
+  return (
+    <div style={{ position: 'relative' }}>
+      <svg {...svgProps(W, H + 20)}>
+        {[0, 1, 2, 3, 4].map((g) => { const y = top + (H - 10 - top) * g / 4; return <line key={g} x1={0} x2={W} y1={y} y2={y} stroke="var(--grid)" />; })}
+        {counts.map((c, i) => {
+          const tone = c >= avg * 2.2 && c >= 3 ? 'vbusy' : c >= avg * 1.4 && c >= 2 ? 'busy' : 'calm';
+          return <rect key={i} x={i * step + (step - bw) / 2} y={yC(c)} width={bw} height={H - 10 - yC(c)} rx={3} fill={toneVar(tone)} fillOpacity={tone === 'calm' ? 0.45 : 0.82}><title>{`${hhmm(startMs + i * 300_000)} · ${c} headlines`}</title></rect>;
+        })}
+        {annotations.map((a, i) => { const x = xAt(a.atMs); return x >= 0 && x <= W ? <line key={i} x1={x} x2={x} y1={top - 8} y2={H - 10} stroke={toneVar(a.tone)} strokeWidth={2} strokeDasharray="5 4" /> : null; })}
+        {linePts && <polyline points={linePts} fill="none" stroke="var(--accent)" strokeWidth={2.5} strokeLinejoin="round" />}
+        {moves.map((m, i) => m == null ? null : <circle key={i} cx={i * step + step / 2} cy={yM(m)} r={3.2} fill="var(--accent)"><title>{`Price moved ${m.toFixed(1)} bps`}</title></circle>)}
+        {counts.map((_, i) => (i % 6 === 0 ? <text key={i} x={i * step + step / 2} y={H + 14} fontSize={11} fill="var(--text-3)" textAnchor="middle">{hhmm(startMs + i * 300_000)}</text> : null))}
+      </svg>
+      {annotations.map((a, i) => { const x = xAt(a.atMs); return x >= 0 && x <= W ? (
+        <div key={i} className={`chip ${a.tone} plain annot`} style={{ position: 'absolute', left: `${clamp(x / W * 100 - 30, 0, 62)}%`, top: '1%', borderRadius: 8, padding: '5px 9px' }}><b>{a.label}</b></div>
+      ) : null; })}
+    </div>
+  );
+});
+
+/** Every opportunity in the window: x = time, y = gap, size = confidence, orange = trusted less. */
+export const OppTimeline = memo(function OppTimeline({ rows, startMs, endMs, selectedId, releases, onSelect }: {
+  rows: OppRow[]; startMs: number; endMs: number; selectedId: string | null;
+  releases: { atMs: number; label: string }[]; onSelect: (id: string) => void;
+}) {
+  const W = 1060, H = 300, top = 16, bot = 270, L = 44;
+  const maxG = Math.max(1, ...rows.map((r) => r.gap_pips)) * 1.1;
+  const span = Math.max(60_000, endMs - startMs);
+  const xT = (ms: number) => L + (ms - startMs) / span * (W - L - 6), yG = (g: number) => bot - (bot - top) * g / maxG;
+  // busy-news periods: 5-minute buckets where the risk channel saw 1.5x normal or more
+  const bucket = 300_000, busy = new Map<number, number>();
+  for (const r of rows) if ((r.risk_ratio ?? 0) >= 1.5) { const b = Math.floor(r.ts_ms / bucket) * bucket; busy.set(b, Math.max(busy.get(b) || 0, r.risk_ratio!)); }
+  const ticks: number[] = [];
+  const stepT = span > 4 * 3_600_000 ? 3_600_000 : span > 3_600_000 ? 1_800_000 : span > 1_200_000 ? 600_000 : 120_000;
+  for (let t = Math.ceil(startMs / stepT) * stepT; t <= endMs; t += stepT) ticks.push(t);
+  const yTicks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * maxG);
+  const pen = (r: OppRow) => r.risk_penalty > 0 || (!r.applied && r.shadow_penalty > 0);
+  return (
+    <svg {...svgProps(W, H)} onClick={(e) => { const id = (e.target as SVGElement).getAttribute?.('data-id'); if (id) onSelect(id); }}>
+      {[...busy.keys()].map((b) => <rect key={b} x={xT(b)} y={top} width={Math.max(2, xT(b + bucket) - xT(b))} height={bot - top} fill="var(--busy-soft)" opacity={0.55} />)}
+      {yTicks.map((g, i) => <g key={i}><line x1={L} x2={W} y1={yG(g)} y2={yG(g)} stroke="var(--grid)" /><text x={L - 8} y={yG(g) + 4} fontSize={11} fill="var(--text-3)" textAnchor="end">{g.toFixed(g < 2 ? 1 : 0)}</text></g>)}
+      {releases.filter((r) => r.atMs >= startMs && r.atMs <= endMs).map((r, i) => (
+        <g key={i}><line x1={xT(r.atMs)} x2={xT(r.atMs)} y1={top} y2={bot} stroke="var(--release)" strokeWidth={2} strokeDasharray="5 4" />
+          <text x={xT(r.atMs) + 6} y={top + 12} fontSize={11} fontFamily="Inter" fontWeight={600} fill="var(--release)">{r.label}</text></g>
+      ))}
+      {rows.map((r) => (
+        <circle key={r.id} data-id={r.id} cx={xT(r.ts_ms)} cy={yG(r.gap_pips)} r={2.2 + clamp(r.confidence, 0, 1) * 5}
+          fill={pen(r) ? 'var(--busy)' : 'var(--accent)'} fillOpacity={0.72} style={{ cursor: 'pointer' }}>
+          <title>{`${hhmm(r.ts_ms, true)} · ${r.pair} · gap ${r.gap_pips.toFixed(1)} pips · confidence ${Math.round(r.confidence * 100)}%${pen(r) ? ' · trusted less: news busy' : ''}`}</title>
+        </circle>
+      ))}
+      {rows.filter((r) => r.id === selectedId).map((r) => <circle key="sel" cx={xT(r.ts_ms)} cy={yG(r.gap_pips)} r={2.2 + clamp(r.confidence, 0, 1) * 5 + 4} fill="none" stroke="var(--text)" strokeWidth={2} pointerEvents="none" />)}
+      {ticks.map((t, i) => <text key={i} x={xT(t)} y={bot + 18} fontSize={11} fill="var(--text-3)" textAnchor="middle">{hhmm(t)}</text>)}
+      <text transform={`translate(10 ${(top + bot) / 2}) rotate(-90)`} fontSize={11} fill="var(--text-3)" textAnchor="middle" fontFamily="Inter">Gap (pips)</text>
+    </svg>
+  );
+});
+
+/** Sell venue's bid against buy venue's ask; shaded where the first is above the second (a gap). */
+export const VenueGap = memo(function VenueGap({ sell, buy, sellName, buyName, centerMs, spanMs = 20_000, pair }: {
+  sell: Quote[]; buy: Quote[]; sellName: string; buyName: string; centerMs: number; spanMs?: number; pair: string;
+}) {
+  const VW = 600, VH = 200, s0 = centerMs - spanMs / 2, s1 = centerMs + spanMs / 2;
+  const inWin = (q: Quote) => q[0] >= s0 - 5000 && q[0] <= s1;
+  const S = sell.filter(inWin), B = buy.filter(inWin);
+  if (S.length < 2 || B.length < 2) return <div className="spark-empty" style={{ height: VH }}>Not enough recent prices from both venues for this moment.</div>;
+  const vals = [...S.map((q) => q[1]), ...B.map((q) => q[2])];
+  const lo = Math.min(...vals), hi = Math.max(...vals), pad = (hi - lo || 1e-5) * 0.25;
+  const x = (t: number) => clamp((t - s0) / (s1 - s0), 0, 1) * VW, y = (v: number) => VH - 10 - (v - lo + pad) / (hi - lo + 2 * pad) * (VH - 20);
+  const stepPath = (pts: [number, number][]) => pts.map(([t, v], i) => (i === 0 ? `M${x(t).toFixed(1)},${y(v).toFixed(1)}` : `H${x(t).toFixed(1)}V${y(v).toFixed(1)}`)).join('') + `H${VW}`;
+  // crossed intervals: walk both step series together
+  const events = [...S.map((q) => q[0]), ...B.map((q) => q[0])].sort((a, b) => a - b);
+  const at = (arr: Quote[], t: number, idx: 1 | 2) => { let v: number | null = null; for (const q of arr) { if (q[0] <= t) v = q[idx]; else break; } return v; };
+  const crossed: [number, number][] = [];
+  let start: number | null = null;
+  for (const t of events) {
+    const bid = at(S, t, 1), ask = at(B, t, 2), c = bid != null && ask != null && bid > ask;
+    if (c && start == null) start = t;
+    if (!c && start != null) { crossed.push([start, t]); start = null; }
+  }
+  if (start != null) crossed.push([start, s1]);
+  const pip = pair.includes('JPY') ? 0.01 : 0.0001;
+  return (
+    <svg {...svgProps(VW, VH + 22)}>
+      {crossed.map(([a, b], i) => <rect key={i} x={x(a)} y={10} width={Math.max(3, x(b) - x(a))} height={VH - 20} fill="var(--accent-soft)" />)}
+      {[0, 1, 2, 3, 4].map((g) => <line key={g} x1={0} x2={VW} y1={10 + (VH - 20) * g / 4} y2={10 + (VH - 20) * g / 4} stroke="var(--grid)" />)}
+      <path d={stepPath(B.map((q) => [q[0], q[2]]))} stroke="var(--truefx)" strokeWidth={2.5} fill="none" />
+      <path d={stepPath(S.map((q) => [q[0], q[1]]))} stroke="var(--kraken)" strokeWidth={2.5} fill="none" />
+      <line x1={x(centerMs)} x2={x(centerMs)} y1={6} y2={VH - 6} stroke="var(--text-3)" strokeDasharray="3 4" />
+      {[s0, centerMs, s1].map((t, i) => <text key={i} x={x(t)} y={VH + 16} fontSize={11} fill="var(--text-3)" textAnchor={i === 0 ? 'start' : i === 2 ? 'end' : 'middle'}>{hhmm(t, true)}</text>)}
+      <text x={6} y={22} fontSize={11} fontFamily="Inter" fill="var(--text-2)">{`${sellName} sell price vs ${buyName} buy price · ${crossed.length ? `crossed ${crossed.length}× (${((Math.max(...vals) - Math.min(...vals)) / pip).toFixed(1)} pip range)` : 'no cross in this window'}`}</text>
+    </svg>
+  );
+});
+
+export const HourlyBars = memo(function HourlyBars({ hourly }: { hourly: Hourly[] }) {
+  if (!hourly.length) return <div className="spark-empty" style={{ height: 170 }}>No opportunities yet today.</div>;
+  const PW = 640, PH = 170, n = Math.max(hourly.length, 6), w = PW / n, max = Math.max(...hourly.map((h) => h.count)) * 1.15;
+  return (
+    <svg {...svgProps(PW, PH + 22)}>
+      {hourly.map((h, i) => {
+        const share = h.count ? h.penalised / h.count : 0, tone = share > 0.5 ? 'vbusy' : share > 0.2 ? 'busy' : 'calm';
+        const bh = (PH - 20) * h.count / max, x = i * w + w * 0.18, bw = w * 0.64;
+        return <g key={h.hour}>
+          <rect x={x} y={PH - bh} width={bw} height={bh} rx={5} fill={toneVar(tone)} fillOpacity={tone === 'calm' ? 0.5 : 0.82}><title>{`${h.count} gaps, ${h.penalised} trusted less because of news`}</title></rect>
+          <text x={x + bw / 2} y={PH - bh - 6} fontSize={11} fill="var(--text-2)" textAnchor="middle">{h.count}</text>
+          <text x={x + bw / 2} y={PH + 16} fontSize={11} fill="var(--text-3)" textAnchor="middle">{hhmm(Date.parse(h.hour))}</text>
+        </g>;
+      })}
+    </svg>
+  );
+});
+
+export const PulseBars = memo(function PulseBars({ counts }: { counts: number[] }) {
+  const max = Math.max(4, ...counts), avg = counts.reduce((a, b) => a + b, 0) / Math.max(1, counts.length);
+  return (
+    <svg viewBox="0 0 360 44" width="100%" height={44} preserveAspectRatio="none" style={{ display: 'block' }}>
+      {counts.map((v, i) => { const h = Math.max(1, 44 * v / max), t = v >= avg * 2.2 && v >= 3 ? 'vbusy' : v >= avg * 1.4 && v >= 2 ? 'busy' : 'calm'; return <rect key={i} x={i * 15} y={44 - h} width={11} height={h} rx={2} fill={toneVar(t)} fillOpacity={t === 'calm' ? 0.5 : 0.82} />; })}
+    </svg>
+  );
+});
+
+/** Mid price from one-minute bars around a moment, with the moment (and an earlier one) marked. */
+export const MomentChart = memo(function MomentChart({ bars, markMs, markLabel, firstMs, firstLabel, firstTone = 'busy', w = 432, h = 130, before = 30, after = 30 }: {
+  bars: [number, number, number, number, number, number][]; markMs: number; markLabel: string; firstMs?: number | null; firstLabel?: string; firstTone?: string;
+  w?: number; h?: number; before?: number; after?: number;
+}) {
+  const s0 = markMs - before * 60_000, s1 = markMs + after * 60_000;
+  const pts = bars.filter((b) => b[0] >= s0 && b[0] <= s1);
+  if (pts.length < 3) return <div className="spark-empty" style={{ height: h }}>Arbex has no price history for this time yet; it keeps today’s prices from when it started.</div>;
+  const lo = Math.min(...pts.map((b) => b[3])), hi = Math.max(...pts.map((b) => b[2])), span = hi - lo || 1e-6;
+  const x = (t: number) => (t - s0) / (s1 - s0) * w, y = (v: number) => h - 8 - (v - lo) / span * (h - 22);
+  return (
+    <svg {...svgProps(w, h + 20)}>
+      <rect x={firstMs ? x(Math.max(s0, firstMs)) : x(markMs)} y={0} width={firstMs ? Math.max(0, x(markMs) - x(Math.max(s0, firstMs))) : 0} height={h} fill="var(--bg-subtle)" />
+      {firstMs && firstMs >= s0 && <><line x1={x(firstMs)} x2={x(firstMs)} y1={0} y2={h} stroke={toneVar(firstTone)} strokeWidth={2} strokeDasharray="4 4" />
+        <text x={x(firstMs) + 6} y={14} fontSize={11} fontFamily="Inter" fontWeight={600} fill={toneVar(firstTone)}>{firstLabel}</text></>}
+      <line x1={x(markMs)} x2={x(markMs)} y1={0} y2={h} stroke="var(--accent)" strokeWidth={2} />
+      <text x={x(markMs) > w - 110 ? x(markMs) - 6 : x(markMs) + 6} y={30} textAnchor={x(markMs) > w - 110 ? 'end' : 'start'} fontSize={11} fontFamily="Inter" fontWeight={600} fill="var(--accent)">{markLabel}</text>
+      <polyline points={pts.map((b) => `${x(b[0] + 30_000).toFixed(1)},${y(b[4]).toFixed(1)}`).join(' ')} fill="none" stroke="var(--text)" strokeWidth={2.2} strokeLinejoin="round" />
+      <text x={0} y={h + 16} fontSize={11} fill="var(--text-3)">{hhmm(s0)}</text>
+      <text x={w} y={h + 16} fontSize={11} fill="var(--text-3)" textAnchor="end">{hhmm(s1)}</text>
+    </svg>
+  );
+});
+
+/** Pair price from one-minute bars, headline markers on the line, headline counts underneath. */
+export const PairChart = memo(function PairChart({ bars, headlines, releases }: {
+  bars: [number, number, number, number, number, number][]; headlines: { atMs: number; tone: string; title: string }[]; releases: { atMs: number; label: string }[];
+}) {
+  const W = 760, H = 220, VB = 70;
+  if (bars.length < 3) return <div className="spark-empty" style={{ height: H + VB }}>Arbex is building today’s price history for this pair (one point per minute from when it started).</div>;
+  const s0 = bars[0][0], s1 = bars[bars.length - 1][0] + 60_000;
+  const lo = Math.min(...bars.map((b) => b[3])), hi = Math.max(...bars.map((b) => b[2])), span = hi - lo || 1e-6;
+  const x = (t: number) => (t - s0) / (s1 - s0) * W, y = (v: number) => H - 12 - (v - lo) / span * (H - 30);
+  const closeAt = (t: number) => { let c = bars[0][4]; for (const b of bars) { if (b[0] <= t) c = b[4]; else break; } return c; };
+  const nb = 48, bucket = (s1 - s0) / nb, counts = new Array(nb).fill(0);
+  for (const hl of headlines) { const i = Math.floor((hl.atMs - s0) / bucket); if (i >= 0 && i < nb) counts[i]++; }
+  const maxC = Math.max(3, ...counts), avg = counts.reduce((a, b) => a + b, 0) / nb;
+  const step = (s1 - s0) > 4 * 3_600_000 ? 3_600_000 : 1_800_000, ticks: number[] = [];
+  for (let t = Math.ceil(s0 / step) * step; t <= s1; t += step) ticks.push(t);
+  return (
+    <svg {...svgProps(W, H + VB + 34)}>
+      {counts.map((c, i) => (c >= avg * 2 && c >= 2 ? <rect key={`b${i}`} x={i * W / nb} y={0} width={W / nb} height={H + VB + 10} fill="var(--busy-soft)" opacity={0.8} /> : null))}
+      {[0, 1, 2, 3, 4].map((g) => <line key={g} x1={0} x2={W} y1={10 + (H - 20) * g / 4} y2={10 + (H - 20) * g / 4} stroke="var(--grid)" />)}
+      {releases.filter((r) => r.atMs >= s0 && r.atMs <= s1).map((r, i) => <g key={`r${i}`}><line x1={x(r.atMs)} x2={x(r.atMs)} y1={0} y2={H + VB + 10} stroke="var(--release)" strokeWidth={2} strokeDasharray="5 4" /><text x={x(r.atMs) + 6} y={14} fontSize={11} fontFamily="Inter" fontWeight={600} fill="var(--release)">{r.label}</text></g>)}
+      <polyline points={bars.map((b) => `${x(b[0] + 30_000).toFixed(1)},${y(b[4]).toFixed(1)}`).join(' ')} fill="none" stroke="var(--accent)" strokeWidth={2.2} strokeLinejoin="round" />
+      {headlines.filter((hl) => hl.atMs >= s0 && hl.atMs <= s1).slice(0, 60).map((hl, i) => <circle key={`h${i}`} cx={x(hl.atMs)} cy={y(closeAt(hl.atMs))} r={5.5} fill="var(--bg-surface)" stroke={toneVar(hl.tone)} strokeWidth={2.5}><title>{hl.title}</title></circle>)}
+      {counts.map((c, i) => { const hh = VB * c / maxC, t = c >= avg * 2 && c >= 2 ? 'vbusy' : c > avg ? 'busy' : 'calm'; return <rect key={`v${i}`} x={i * W / nb + 2} y={H + 10 + VB - hh} width={W / nb - 4} height={hh} rx={2} fill={toneVar(t)} fillOpacity={t === 'calm' ? 0.5 : 0.8} />; })}
+      {ticks.map((t, i) => <text key={i} x={x(t)} y={H + VB + 28} fontSize={11} fill="var(--text-3)" textAnchor="middle">{hhmm(t)}</text>)}
+      <text x={0} y={H + 24} fontSize={11} fontFamily="Inter" fill="var(--text-3)">Headlines about this pair</text>
+    </svg>
+  );
+});
+
+/** Research result (2018–2025, US releases): the move is complete within a minute and then holds. */
+export const ReactionSpeed = memo(function ReactionSpeed() {
+  const W = 520, H = 200, L = 34, cats: [string, number, string][] = [['Inflation', 17.3, 'vbusy'], ['Employment', 7.6, 'busy'], ['Growth', 5.4, 'calm']];
+  const ts = [0, 1, 5, 15, 30, 60, 120], xs = [0, 0.12, 0.28, 0.46, 0.62, 0.8, 1];
+  const x = (i: number) => L + xs[i] * (W - L - 10), y = (v: number) => H - 10 - (H - 30) * v / 20;
+  const out: ReactNode[] = [];
+  out.push(<rect key="m" x={x(0)} y={10} width={x(1) - x(0)} height={H - 20} fill="var(--release-soft)" />);
+  out.push(<text key="mt" x={(x(0) + x(1)) / 2} y={26} fontSize={10} fontFamily="Inter" fontWeight={600} fill="var(--release)" textAnchor="middle">1st minute</text>);
+  for (let g = 0; g <= 4; g++) out.push(<g key={`g${g}`}><line x1={L} x2={W - 10} y1={y(g * 5)} y2={y(g * 5)} stroke="var(--grid)" /><text x={L - 6} y={y(g * 5) + 4} fontSize={11} fill="var(--text-3)" textAnchor="end">{g * 5}</text></g>);
+  for (const [n, v, c] of cats) {
+    const vals = [0, v, v, v, v, v, v];
+    out.push(<polyline key={n} points={vals.map((vv, i) => `${x(i)},${y(vv)}`).join(' ')} fill="none" stroke={toneVar(c)} strokeWidth={2.5} strokeLinejoin="round" />);
+    out.push(<text key={`${n}l`} x={W - 8} y={y(v) - 6} fontSize={11} fontFamily="Inter" fontWeight={600} fill={toneVar(c)} textAnchor="end">{`${n} · ${v} bps`}</text>);
+  }
+  ts.forEach((t, i) => out.push(<text key={`t${i}`} x={x(i)} y={H + 8} fontSize={11} fill="var(--text-3)" textAnchor="middle">{t === 0 ? 'release' : `${t} min`}</text>));
+  return <svg {...svgProps(W, H + 14)}>{out}</svg>;
+});

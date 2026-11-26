@@ -1,0 +1,141 @@
+// The retail dashboard's single live engine: one WebSocket for venue ticks and one scheduler
+// that fetches each /ui resource once for every screen. Started once by the app shell and kept
+// for the life of the tab, so navigating between screens never reconnects or refetches.
+import { useEffect } from 'react';
+import { getJson, SYMBOLS, WS_BASE, type BarsResp, type CalendarResp, type NewsResp, type OppsResp, type Snapshot } from './api';
+import { useRetail, type Quote } from './store';
+
+interface Job {
+  name: string;
+  every: number;                // ms between the end of one fetch and the start of the next
+  path: () => string | null;    // null = skip this round
+  apply: (data: unknown) => void;
+  when?: () => boolean;         // only while a screen has registered interest
+}
+
+const interest = new Map<string, number>();
+const kicks = new Set<() => void>();
+let started = false;
+let lastOppTs = 0;
+
+declare global {
+  interface Window { __arbexPerf?: { wsOpens: number; ticks: number; msgs: number; startedAt: number; tickAgeMs: number[] } }
+}
+
+const venueOf = (id: string) => (id.split('_').filter((p) => p !== 'replay' && p !== 'spot')[0] || id);
+
+function jobs(): Job[] {
+  const st = useRetail.getState;
+  return [
+    { name: 'snapshot', every: 2000, path: () => '/ui/snapshot', apply: (d) => st().set({ snapshot: d as Snapshot }) },
+    {
+      name: 'opportunities', every: 1000,
+      path: () => `/ui/opportunities?minutes=480&limit=5000${lastOppTs ? `&since_ms=${lastOppTs}` : ''}`,
+      apply: (d) => {
+        const r = d as OppsResp;
+        for (const row of r.rows) if (row.ts_ms > lastOppTs) lastOppTs = row.ts_ms;
+        st().addOpps(r.rows, r.hourly);
+      },
+    },
+    { name: 'news', every: 5000, path: () => '/ui/news?limit=120', apply: (d) => st().set({ news: d as NewsResp }) },
+    { name: 'calendar', every: 300_000, path: () => '/ui/calendar?hours=168', apply: (d) => st().set({ calendar: d as CalendarResp }) },
+    ...SYMBOLS.map((sym): Job => ({
+      name: `bars:${sym}`, every: 60_000, path: () => `/ui/bars/${sym}?minutes=480`,
+      apply: (d) => st().set({ bars: { ...st().bars, [sym]: d as BarsResp } }),
+    })),
+    { name: 'live_status', every: 3000, when: () => (interest.get('status') || 0) > 0, path: () => '/live/status', apply: (d) => st().set({ liveStatus: d as Record<string, unknown> }) },
+    { name: 'sem_metrics', every: 5000, when: () => (interest.get('status') || 0) > 0, path: () => '/sentiment/metrics', apply: (d) => st().set({ semMetrics: d as Record<string, unknown> }) },
+    { name: 'sem_status', every: 10_000, when: () => (interest.get('status') || 0) > 0, path: () => '/sentiment/status?pair=EUR/USD', apply: (d) => st().set({ semStatus: d as Record<string, unknown> }) },
+  ];
+}
+
+function runJob(job: Job) {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let running = false;
+  const tick = async () => {
+    timer = null;
+    if (running) return;
+    const active = !job.when || job.when();
+    const path = active ? job.path() : null;
+    if (path) {
+      running = true;
+      try {
+        const r = await getJson<unknown>(path);
+        job.apply(r.data);
+        useRetail.getState().notePerf(job.name, r.ms, r.serverMs, true);
+      } catch {
+        useRetail.getState().notePerf(job.name, 0, null, false);
+      } finally {
+        running = false;
+      }
+    }
+    // background tabs poll five times less often; interest-gated jobs re-check every second
+    const wait = !active ? 1000 : document.hidden ? job.every * 5 : job.every;
+    timer = setTimeout(tick, wait);
+  };
+  kicks.add(() => { if (timer) { clearTimeout(timer); timer = null; void tick(); } });
+  void tick();
+}
+
+function seedPrices() {
+  for (const sym of SYMBOLS) {
+    getJson<{ series: { venue: string; points: [number, number, number][] }[] }>(`/ui/prices/${sym}?seconds=600`)
+      .then((r) => {
+        const batch = r.data.series.flatMap((s) => s.points.map((p) => ({ symbol: sym, venue: s.venue, q: p as Quote })));
+        batch.sort((a, b) => a.q[0] - b.q[0]);
+        useRetail.getState().addQuotes(batch);
+        useRetail.getState().notePerf('prices_seed', r.ms, r.serverMs, true);
+      })
+      .catch(() => useRetail.getState().notePerf('prices_seed', 0, null, false));
+  }
+}
+
+function openSocket() {
+  const perf = window.__arbexPerf!;
+  let pending: { symbol: string; venue: string; q: Quote }[] = [];
+  let flushTimer: ReturnType<typeof setTimeout> | null = null;
+  const flush = () => { flushTimer = null; const b = pending; pending = []; useRetail.getState().addQuotes(b); };
+
+  const connect = () => {
+    const ws = new WebSocket(`${WS_BASE}/ws/dashboard`);
+    perf.wsOpens += 1;
+    ws.onopen = () => useRetail.getState().set({ wsConnected: true });
+    ws.onclose = () => { useRetail.getState().set({ wsConnected: false }); setTimeout(connect, 2000); };
+    ws.onerror = () => ws.close();
+    ws.onmessage = (ev) => {
+      perf.msgs += 1;
+      if (typeof ev.data !== 'string' || !ev.data.startsWith('{"type": "tick"')) return; // only ticks are used here
+      let m: { symbol?: string; source?: string; bid?: number; ask?: number; timestamp?: number };
+      try { m = JSON.parse(ev.data); } catch { return; }
+      if (!m.symbol || !m.source || !m.bid || !m.ask) return;
+      const t = m.timestamp || Date.now();
+      perf.ticks += 1;
+      const age = Date.now() - t;
+      perf.tickAgeMs.push(age);
+      if (perf.tickAgeMs.length > 500) perf.tickAgeMs.shift();
+      pending.push({ symbol: m.symbol, venue: venueOf(m.source), q: [t, m.bid, m.ask] });
+      if (!flushTimer) flushTimer = setTimeout(flush, 100); // at most ten store updates a second
+    };
+  };
+  connect();
+}
+
+/** Start the engine once per tab. */
+export function startLive() {
+  if (started || typeof window === 'undefined') return;
+  started = true;
+  window.__arbexPerf = { wsOpens: 0, ticks: 0, msgs: 0, startedAt: Date.now(), tickAgeMs: [] };
+  for (const job of jobs()) runJob(job);
+  seedPrices();
+  openSocket();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) kicks.forEach((k) => k()); });
+}
+
+/** A screen that needs an interest-gated resource (e.g. 'status') registers while mounted. */
+export function useInterest(name: string) {
+  useEffect(() => {
+    interest.set(name, (interest.get(name) || 0) + 1);
+    kicks.forEach((k) => k());
+    return () => { interest.set(name, Math.max(0, (interest.get(name) || 1) - 1)); };
+  }, [name]);
+}

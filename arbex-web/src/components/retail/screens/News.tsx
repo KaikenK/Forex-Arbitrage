@@ -1,0 +1,121 @@
+'use client';
+
+import { useMemo } from 'react';
+import { useRetail } from '@/lib/retail/store';
+import { symOf, type NewsItem } from '@/lib/retail/api';
+import { MomentChart, PulseBars } from '../charts';
+import { ArticleRowCompact } from './shared';
+import { CCY_NAME, Chip, GLOSS, Icon, Term, ago, hhmm, levelName, levelTone, minutesText } from '../ui';
+import { useNow } from './Market';
+
+const FILTERS = ['All', 'EUR', 'USD', 'GBP', 'JPY', 'CHF'];
+
+function plainEnglish(a: NewsItem): string {
+  const names = a.currencies.map((c) => CCY_NAME[c] || c);
+  if (a.release) {
+    const r = a.release;
+    return `This reports a scheduled number (${r.release_event || 'economic release'}). ${r.actual != null && r.forecast != null ? `It came in at ${r.actual} against ${r.forecast} expected. ` : ''}Prices react to numbers like this within about a minute, usually before articles are written.`;
+  }
+  if (!names.length) return 'This headline is not about a currency Arbex follows. Arbex reads it, but it does not change anything for your pairs.';
+  const rel = a.relevant_pairs.filter((p) => a.pairs[p]?.ratio_to_normal != null);
+  const top = rel.sort((x, y) => (a.pairs[y].ratio_to_normal || 0) - (a.pairs[x].ratio_to_normal || 0))[0];
+  const size = top ? a.pairs[top].ratio_to_normal! : null;
+  return `A headline about the ${names.join(' and ')}. ${size != null ? (size >= 1.5 ? `Arbex’s model expects price moves about ${size.toFixed(1)} times bigger than normal for ${top} after news like this, so it is more careful with ${top} price gaps for the next hour.` : `Arbex’s model expects about normal-sized moves for ${top} after news like this.`) : ''} It says nothing reliable about which way the price will go.`;
+}
+
+function Panel({ a }: { a: NewsItem | undefined }) {
+  const open = useRetail((s) => s.panelOpen);
+  const set = useRetail((s) => s.set);
+  const opps = useRetail((s) => s.opps);
+  const firstPair = a?.relevant_pairs[0] || (a?.release?.release_currency === 'USD' ? 'EUR/USD' : undefined);
+  const bars = useRetail((s) => (firstPair ? s.bars[symOf(firstPair)] : undefined));
+  const now = useNow(5000);
+  const effect = useMemo(() => {
+    if (!a?.received_ms) return null;
+    const after = opps.filter((r) => a.relevant_pairs.includes(r.pair) && r.ts_ms >= a.received_ms! && r.ts_ms <= a.received_ms! + 3_600_000);
+    const pen = after.filter((r) => r.risk_penalty > 0 || (!r.applied && r.shadow_penalty > 0));
+    const avg = pen.length ? pen.reduce((s, r) => s + (r.applied ? r.risk_penalty : r.shadow_penalty), 0) / pen.length : 0;
+    return { n: after.length, pen: pen.length, avg };
+  }, [a, opps]);
+  if (!a) return <aside className={`panel ${open ? '' : 'closed'}`}><div className="empty">Pick a headline to see what it means.</div></aside>;
+  const mood = a.sentiment ?? 0, main = a.currencies[0], ccy = main ? CCY_NAME[main] : 'currency';
+  const ratio = a.top_ratio;
+  const rel = a.release;
+  const relMs = rel?.release_utc ? Date.parse(rel.release_utc) : null;
+  return (
+    <aside className={`panel ${open ? '' : 'closed'}`} id="panel">
+      <div className="row"><Chip>{a.source}</Chip><span className="small muted">{hhmm(a.received_ms)} · {ago(a.received_ms, now)}</span><span className="grow" />
+        <button onClick={() => set({ panelOpen: false })} style={{ border: 0, background: 'none', color: 'var(--text-3)' }} aria-label="Close"><Icon name="close" size={18} /></button></div>
+      <div><h2>{a.headline}</h2>
+        {a.url && <a href={a.url} target="_blank" rel="noopener noreferrer" className="row small" style={{ marginTop: 10, fontWeight: 600, fontSize: 13 }}><Icon name="link" size={16} />Read the original article</a>}
+        {a.delay_ms != null && a.delay_ms > 60_000 && <div className="small muted" style={{ marginTop: 6 }}>Published {a.delay_ms > 86_400_000 ? `${Math.round(a.delay_ms / 86_400_000)} days` : minutesText(a.delay_ms / 60000)} before Arbex received it{a.delay_ms > 3_600_000 ? ' (an older story re-sent by the feed)' : ''}.</div>}</div>
+      <div className="sec"><p className="label-up">In plain English</p><p>{plainEnglish(a)}</p></div>
+      {rel && <div className="sec"><p className="label-up">The release</p>
+        <div className="row" style={{ marginBottom: 10 }}><Chip tone="release">{rel.release_event || 'Release'}</Chip>{relMs && <span className="small muted">published {hhmm(relMs)}</span>}</div>
+        <div className="vs"><div><div className="k">Expected</div><div className="v num">{String(rel.forecast ?? '—')}</div></div><div><div className="k">Actual</div><div className="v num">{String(rel.actual ?? '—')}</div></div><div><div className="k"><Term word="Surprise" def={GLOSS.surprise} /></div><div className="v num">{rel.standardized_surprise != null ? `${rel.standardized_surprise > 0 ? '+' : ''}${rel.standardized_surprise.toFixed(1)}σ` : '—'}</div></div></div>
+        {rel.minutes_since_release != null && <div className="effect" style={{ background: 'var(--release-soft)', marginTop: 10 }}><div className="big num" style={{ color: 'var(--release)', fontSize: 18 }}>{Math.round(rel.minutes_since_release)} min</div><div className="small" style={{ color: 'var(--text-2)' }}><b style={{ color: 'var(--text)', fontSize: 13 }}>Already priced in</b><br />This article arrived {Math.round(rel.minutes_since_release)} minutes after the number. Markets react within about one minute.</div></div>}
+      </div>}
+      <div className="sec"><p className="label-up">What it touches</p>
+        <div className="row" style={{ flexWrap: 'wrap' }}>{a.currencies.length ? a.currencies.map((c, i) => <Chip key={c} tone={i === 0 ? 'accent' : ''}>{`${c}${i === 0 ? ' · main currency' : ''}`}</Chip>) : <span className="small muted">No currency Arbex follows</span>}
+          {a.relevant_pairs.map((p) => <Chip key={p}>{p}</Chip>)}</div></div>
+      <div className="sec"><p className="label-up">Tone of the article</p>
+        <div className="scale"><div className="mk" style={{ left: `${(Math.max(-1, Math.min(1, mood)) + 1) / 2 * 100}%`, background: `var(--${mood < -0.2 ? 'down' : mood > 0.2 ? 'up' : 'text-3'})` }} /></div>
+        <div className="row small muted"><span>Negative</span><span className="grow" style={{ textAlign: 'center' }}>Neutral</span><span>Positive</span></div>
+        <p className="small" style={{ marginTop: 8 }}>Read as {mood < -0.2 ? 'negative' : mood > 0.2 ? 'positive' : 'neutral'}{a.drivers[0] ? ` (${a.drivers[0]})` : ''}. Shown for context only: our research found that the tone of an article does not predict which way the {ccy} goes next.</p></div>
+      {a.relevant_pairs.length > 0 && ratio != null && <div className="sec"><p className="label-up">How big a move could follow</p>
+        <div className="row" style={{ gap: 12 }}><span className="num" style={{ fontSize: 30, fontWeight: 700, color: `var(--${levelTone(a.level) || 'text'})` }}>{ratio.toFixed(1)}×</span>
+          <div><b style={{ fontSize: 13 }}>{ratio >= 1.5 ? 'bigger than' : 'about'} <Term word="normal" def={GLOSS.normal} /> for {a.relevant_pairs[0]}</b>
+            <div className="small" style={{ color: 'var(--text-2)' }}>Expected move after news like this ≈ {a.pairs[a.relevant_pairs[0]]?.expected_move_bps?.toFixed(0) ?? '—'} <Term word="bps" def={GLOSS.bps} />. This is a model estimate of size, not direction.</div></div></div>
+        <div className="gauge"><div className="seg" style={{ left: 0, width: '24%', background: 'var(--calm)' }} /><div className="seg" style={{ left: '25%', width: '49%', background: 'var(--busy)' }} /><div className="seg" style={{ left: '75%', width: '25%', background: 'var(--vbusy)' }} /><div className="needle" style={{ left: `${Math.min(100, ratio / 4 * 100)}%` }} />
+          <span className="lab" style={{ left: 0 }}>Normal</span><span className="lab num" style={{ left: '47%' }}>2×</span><span className="lab num" style={{ left: '72%' }}>3×</span><span className="lab num" style={{ right: 0 }}>4×</span></div></div>}
+      {firstPair && a.received_ms && <div className="sec"><p className="label-up">What {firstPair} did</p>
+        <MomentChart bars={bars?.bars || []} markMs={a.received_ms} markLabel={`${hhmm(a.received_ms)} Arbex received it`} firstMs={relMs ?? a.published_ms} firstLabel={relMs ? `${hhmm(relMs)} release` : a.published_ms ? `${hhmm(a.published_ms)} published` : undefined} firstTone={relMs ? 'release' : 'busy'} />
+        <p className="small" style={{ marginTop: 8 }}>The shaded stretch is the time between {relMs ? 'the release' : 'publication'} and Arbex receiving the article. Moves usually happen early in that stretch; news explains moves, it rarely gets there first.</p></div>}
+      <div className="sec"><p className="label-up">Effect on opportunities</p>
+        {effect && effect.pen > 0 ? <div className="effect"><div className="big num">−{Math.round(effect.avg * 100)}</div><div><b style={{ fontSize: 13 }}>Average confidence points taken off</b><div className="small" style={{ color: 'var(--text-2)' }}>{effect.pen} of {effect.n} gaps on {a.relevant_pairs.join(', ')} in the hour after this headline were trusted less because news was busy.</div></div></div>
+          : <div className="effect" style={{ background: 'var(--calm-soft)' }}><div className="big num" style={{ color: 'var(--calm)' }}>0</div><div className="small" style={{ color: 'var(--text-2)' }}><b style={{ color: 'var(--text)', fontSize: 13 }}>No change so far</b><br />{effect && effect.n ? `${effect.n} gaps since, none lowered for news.` : 'No price gaps on these pairs since this headline.'}</div></div>}
+      </div>
+    </aside>
+  );
+}
+
+export function NewsScreen() {
+  const news = useRetail((s) => s.news);
+  const filter = useRetail((s) => s.newsFilter);
+  const articleId = useRetail((s) => s.articleId);
+  const set = useRetail((s) => s.set);
+  const now = useNow(10_000);
+  // FX headlines by default; headlines about nothing Arbex follows sit behind "Other news"
+  const items = useMemo(() => (news?.items || []).filter((a) =>
+    filter === 'Other news' ? a.level === 'not_fx'
+      : a.level === 'not_fx' ? false
+      : filter === 'All' ? true : filter === 'Big move likely' ? a.level === 'busy' || a.level === 'very_busy' : filter === 'Releases' ? !!a.release : a.currencies.includes(filter)), [news, filter]);
+  const selected = (news?.items || []).find((a) => a.id === articleId) || items[0];
+  const groups = useMemo(() => {
+    const g: [string, NewsItem[]][] = [['LAST 15 MINUTES', []], ['LAST HOUR', []], ['EARLIER', []]];
+    for (const a of items) { const age = now - (a.received_ms || 0); g[age < 900_000 ? 0 : age < 3_600_000 ? 1 : 2][1].push(a); }
+    return g.filter(([, xs]) => xs.length);
+  }, [items, now]);
+  const eur = news?.pairs['EUR/USD'];
+  return (
+    <div className="with-panel">
+      <main className="main">
+        <div className="header"><div className="title"><h1>News</h1><p className="sub">Every headline that can move the euro, dollar, pound, yen or franc, as it arrives. Click one to see what it means.</p></div><Chip tone="up">Live</Chip></div>
+        <div className="card pulse"><div><b style={{ fontSize: 13 }}>News pulse · last 2 hours</b><div className="small muted">Headlines every 5 minutes · {news ? `${news.counts.last_5_min} in the last 5 min` : 'loading'}</div></div>
+          <div className="pulse-bars"><PulseBars counts={news?.counts.pulse_5min_2h || new Array(24).fill(0)} /></div>
+          <div style={{ textAlign: 'right' }}><div className="small muted">EUR/USD right now</div><Chip tone={levelTone(eur?.level)}>{eur?.ratio != null ? `${levelName(eur.level)} · ${eur.ratio.toFixed(1)}×` : 'Learning'}</Chip></div></div>
+        <div className="row" style={{ flexWrap: 'wrap' }}>
+          <div className="tabs">{FILTERS.map((t) => <button key={t} className={`tab ${filter === t ? 'on' : ''}`} onClick={() => set({ newsFilter: t })}>{t}</button>)}</div><span className="grow" />
+          <div className="tabs">{['Big move likely', 'Releases', 'Other news'].map((t) => <button key={t} className={`tab ${filter === t ? 'on' : ''}`} onClick={() => set({ newsFilter: filter === t ? 'All' : t })}>{t === 'Other news' && news ? `Other news (${news.items.filter((a) => a.level === 'not_fx').length})` : t}</button>)}</div>
+        </div>
+        <div className="card list">
+          {!news && <div className="empty">Loading headlines…</div>}
+          {news && !items.length && <div className="empty">No headlines match this filter.</div>}
+          {groups.map(([label, xs]) => <div key={label}><div className="group">{label}</div>{xs.map((a) => <ArticleRowCompact key={a.id} a={a} selected={selected?.id === a.id} onSelect={(id) => set({ articleId: id, panelOpen: true })} />)}</div>)}
+        </div>
+        <p className="small muted">{news ? `${news.items.length} recent headlines, ${news.items.filter((a) => a.level === 'not_fx').length} of them not about a currency Arbex follows. “Big move likely” means Arbex’s model expects moves at least 3× normal; “Bigger moves likely” at least 1.5×.` : ''}</p>
+      </main>
+      <Panel a={selected} />
+    </div>
+  );
+}
