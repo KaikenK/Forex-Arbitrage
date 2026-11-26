@@ -152,7 +152,15 @@ class WebSocketManager:
             "timestamp": tick.get("time_ms") or tick.get("time"),  # Frontend expects 'timestamp'
         }
         await self.broadcast_to_dashboard("tick", dashboard_tick)
-    
+
+        # Retail dashboard stream (/ws/ui): the same tick in five short fields, nothing else on the
+        # channel. Skipped entirely when nobody is connected.
+        if self.connections.get("ui:ticks"):
+            await self._broadcast_to_channel("ui:ticks", json.dumps({
+                "s": symbol, "v": tick.get("source_id"), "b": tick.get("bid"), "a": tick.get("ask"),
+                "t": tick.get("time_ms") or tick.get("time"),
+            }, separators=(",", ":")))
+
     async def broadcast_candle(self, symbol: str, interval: str, candle: Dict[str, Any]):
         """
         Broadcast candle to all connected clients for symbol/interval.

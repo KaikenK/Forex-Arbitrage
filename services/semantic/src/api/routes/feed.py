@@ -7,6 +7,7 @@ import json
 import os
 import random
 import re
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -411,6 +412,29 @@ async def _fetch_finnhub(api_key: str) -> list[dict[str, Any]]:
     return articles
 
 
+# A feed that answers with a client error (403 Forbidden, 404, 410) will not answer differently a
+# minute later; retrying it on every refill only adds a failed request and a log line each time.
+# Such feeds are skipped for 5 min, doubling per further failure up to 6 h; one success resets.
+_FEED_FAILURES: dict[str, tuple[int, float]] = {}     # url -> (consecutive client errors, retry at)
+FEED_BACKOFF_FIRST_S = 300.0
+FEED_BACKOFF_MAX_S = 6 * 3600.0
+
+
+def _feed_backoff_active(url: str, now: float | None = None) -> bool:
+    entry = _FEED_FAILURES.get(url)
+    return entry is not None and (now if now is not None else time.monotonic()) < entry[1]
+
+
+def _feed_failed(url: str, status: int, error: str, now: float | None = None) -> None:
+    if not 400 <= status < 500:
+        _logger.warning("rss_fetch_failed", url=url, error=error)       # server errors: retry as before
+        return
+    count = _FEED_FAILURES.get(url, (0, 0.0))[0] + 1
+    wait = min(FEED_BACKOFF_MAX_S, FEED_BACKOFF_FIRST_S * 2 ** (count - 1))
+    _FEED_FAILURES[url] = (count, (now if now is not None else time.monotonic()) + wait)
+    _logger.warning("rss_feed_backoff", url=url, status=status, failures=count, retry_in_s=int(wait))
+
+
 async def _fetch_rss(urls: tuple[str, ...] | list[str]) -> list[dict[str, Any]]:
     """Fetch entries from RSS feeds via feedparser."""
     try:
@@ -426,15 +450,21 @@ async def _fetch_rss(urls: tuple[str, ...] | list[str]) -> list[dict[str, Any]]:
     parse_slots = asyncio.Semaphore(PARSE_CONCURRENCY)
 
     async def one_feed(client: Any, url: str) -> list[dict[str, Any]]:
+        if _feed_backoff_active(url):
+            return []
         try:
             async with fetch_slots:
                 response = await client.get(url)
                 response.raise_for_status()
             async with parse_slots:
                 feed = await asyncio.to_thread(feedparser.parse, response.content)
+        except httpx.HTTPStatusError as exc:
+            _feed_failed(url, exc.response.status_code, str(exc))
+            return []
         except (httpx.HTTPError, OSError, RuntimeError, ValueError) as exc:
             _logger.warning("rss_fetch_failed", url=url, error=str(exc))
             return []
+        _FEED_FAILURES.pop(url, None)
         items = []
         for entry in list(getattr(feed, "entries", []))[:10]:
             item = dict(entry) if not isinstance(entry, dict) else entry

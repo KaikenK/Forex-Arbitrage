@@ -97,23 +97,24 @@ function openSocket() {
   const flush = () => { flushTimer = null; const b = pending; pending = []; useRetail.getState().addQuotes(b); };
 
   const connect = () => {
-    const ws = new WebSocket(`${WS_BASE}/ws/dashboard`);
+    // /ws/ui carries only venue ticks as {s, v, b, a, t}: no order books, stats or state updates
+    const ws = new WebSocket(`${WS_BASE}/ws/ui`);
     perf.wsOpens += 1;
     ws.onopen = () => useRetail.getState().set({ wsConnected: true });
     ws.onclose = () => { useRetail.getState().set({ wsConnected: false }); setTimeout(connect, 2000); };
     ws.onerror = () => ws.close();
     ws.onmessage = (ev) => {
       perf.msgs += 1;
-      if (typeof ev.data !== 'string' || !ev.data.startsWith('{"type": "tick"')) return; // only ticks are used here
-      let m: { symbol?: string; source?: string; bid?: number; ask?: number; timestamp?: number };
+      if (typeof ev.data !== 'string' || ev.data.charCodeAt(2) !== 115) return; // '{"s"...': ticks only
+      let m: { s?: string; v?: string; b?: number; a?: number; t?: number };
       try { m = JSON.parse(ev.data); } catch { return; }
-      if (!m.symbol || !m.source || !m.bid || !m.ask) return;
-      const t = m.timestamp || Date.now();
+      if (!m.s || !m.v || !m.b || !m.a) return;
+      const t = m.t || Date.now();
       perf.ticks += 1;
       const age = Date.now() - t;
       perf.tickAgeMs.push(age);
       if (perf.tickAgeMs.length > 500) perf.tickAgeMs.shift();
-      pending.push({ symbol: m.symbol, venue: venueOf(m.source), q: [t, m.bid, m.ask] });
+      pending.push({ symbol: m.s, venue: venueOf(m.v), q: [t, m.b, m.a] });
       if (!flushTimer) flushTimer = setTimeout(flush, 100); // at most ten store updates a second
     };
   };
