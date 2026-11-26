@@ -1,0 +1,469 @@
+"""Display-only routes for the retail dashboard (`/ui/*`).
+
+Everything here is read-only. The routes reshape state the backend already keeps
+(opportunity rows, venue quotes, the streamer's tick buffers, the currency-bias
+cache, the sentiment bridge's news history) into what each dashboard screen needs,
+in one request per screen. Nothing here writes to the recorder, the shadow log or
+the prediction log, and nothing changes scoring.
+
+Two small pieces of state live in `UIState`, both fed from existing hooks after the
+recorder has written its row:
+  * a compact ring of recent opportunities plus per-hour counters (the 500-row
+    `live_opportunities` deque is too short for a day's timeline), and
+  * how long each opportunity lasted, taken from the scorer's persistence tracker.
+
+Every response carries a `Server-Timing` header so the client can separate server
+time from network time.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import statistics
+import time
+from collections import OrderedDict, deque
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Awaitable, Callable, Deque, Dict, Iterable, List, Optional
+
+from fastapi import APIRouter, Response
+
+UTC = timezone.utc
+CURRENCIES = ("USD", "EUR", "GBP", "JPY", "CHF", "INR")
+BUSY_RATIO = 1.5           # news at 1.5x normal or more counts as busy (matches the risk channel's ramp)
+VERY_BUSY_RATIO = 3.0      # the risk penalty saturates at 3x normal
+CALENDAR_TTL_S = 60.0
+
+
+def pair_name(symbol: str) -> str:
+    s = str(symbol).replace("/", "").upper()
+    return f"{s[:3]}/{s[3:]}" if len(s) == 6 else str(symbol)
+
+
+def news_level(ratio: Optional[float]) -> str:
+    if ratio is None:
+        return "unknown"
+    if ratio >= VERY_BUSY_RATIO:
+        return "very_busy"
+    if ratio >= BUSY_RATIO:
+        return "busy"
+    return "calm"
+
+
+def venue_of(source_id: str) -> str:
+    """'spot_kraken_eurusd' -> 'kraken'; 'replay_spot_truefx_eurusd' -> 'truefx'."""
+    parts = [p for p in str(source_id).split("_") if p not in ("replay", "spot")]
+    return parts[0] if parts else str(source_id)
+
+
+def _f(value: Any) -> Optional[float]:
+    try:
+        return None if value is None else float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _iso_ms(value: Any) -> Optional[int]:
+    if not value:
+        return None
+    try:
+        return int(datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp() * 1000)
+    except ValueError:
+        return None
+
+
+# ----------------------------------------------------------------------------------------------
+# State
+# ----------------------------------------------------------------------------------------------
+
+class UIState:
+    """Display-only bookkeeping for the retail dashboard."""
+
+    def __init__(self, ring_size: int = 20000, durations: int = 5000) -> None:
+        self.rows: Deque[Dict[str, Any]] = deque(maxlen=ring_size)
+        self._durations: "OrderedDict[str, float]" = OrderedDict()
+        self._max_durations = durations
+        self._hourly: Dict[tuple, Dict[str, Any]] = {}
+        self._day_open: Dict[str, Dict[str, Any]] = {}
+
+    # -- opportunities -------------------------------------------------------------------------
+    def observe_row(self, row: Dict[str, Any]) -> None:
+        compact = compact_row(row)
+        self.rows.append(compact)
+        hour = datetime.fromtimestamp(compact["ts_ms"] / 1000, UTC).strftime("%Y-%m-%dT%H:00Z")
+        bucket = self._hourly.setdefault((compact["pair"], hour), {"count": 0, "penalised": 0, "gaps": []})
+        bucket["count"] += 1
+        bucket["penalised"] += 1 if compact["risk_penalty"] > 0 else 0
+        if len(bucket["gaps"]) < 5000:
+            bucket["gaps"].append(compact["gap_pips"])
+
+    def note_scored(self, message: Dict[str, Any]) -> None:
+        opp = message.get("opportunity") or {}
+        oid = opp.get("id")
+        duration = _f((message.get("persistence") or {}).get("duration_ms"))
+        if not oid or duration is None:
+            return
+        self._durations[oid] = duration
+        self._durations.move_to_end(oid)
+        while len(self._durations) > self._max_durations:
+            self._durations.popitem(last=False)
+
+    def lasted_ms(self, oid: str) -> Optional[float]:
+        return self._durations.get(oid)
+
+    def hourly(self, pair: Optional[str]) -> List[Dict[str, Any]]:
+        today = datetime.now(UTC).strftime("%Y-%m-%d")
+        merged: Dict[str, Dict[str, Any]] = {}
+        for (p, hour), b in self._hourly.items():
+            if not hour.startswith(today) or (pair and p != pair):
+                continue
+            m = merged.setdefault(hour, {"hour": hour, "count": 0, "penalised": 0, "gaps": []})
+            m["count"] += b["count"]
+            m["penalised"] += b["penalised"]
+            m["gaps"].extend(b["gaps"])
+        out = []
+        for hour in sorted(merged):
+            m = merged[hour]
+            out.append({"hour": hour, "count": m["count"], "penalised": m["penalised"],
+                        "median_gap_pips": round(statistics.median(m["gaps"]), 2) if m["gaps"] else None})
+        return out
+
+    # -- start-of-day prices ---------------------------------------------------------------------
+    def observe_mid(self, symbol: str, mid: Optional[float], ts_ms: int) -> None:
+        if mid is None:
+            return
+        day = datetime.fromtimestamp(ts_ms / 1000, UTC).strftime("%Y-%m-%d")
+        current = self._day_open.get(symbol)
+        if current is None or current["date"] != day:
+            self._day_open[symbol] = {"date": day, "mid": mid, "ts_ms": ts_ms}
+
+    def seed_day_open(self, spot_file: Optional[Path]) -> None:
+        """First quote of each symbol in today's recording, if the recorder is on."""
+        if spot_file is None or not spot_file.is_file():
+            return
+        seen: Dict[str, Dict[str, Any]] = {}
+        try:
+            with spot_file.open("r", encoding="utf-8") as fh:
+                for i, line in enumerate(fh):
+                    if i > 5000:
+                        break
+                    try:
+                        q = json.loads(line)
+                    except ValueError:
+                        continue
+                    sym = q.get("symbol")
+                    bid, ask, ts = _f(q.get("bid")), _f(q.get("ask")), q.get("recv_ts_ms")
+                    if sym and sym not in seen and bid and ask and ts:
+                        seen[sym] = {"mid": (bid + ask) / 2, "ts_ms": int(ts)}
+        except OSError:
+            return
+        for sym, v in seen.items():
+            day = datetime.fromtimestamp(v["ts_ms"] / 1000, UTC).strftime("%Y-%m-%d")
+            cur = self._day_open.get(sym)
+            if cur is None or cur["date"] != day or cur["ts_ms"] > v["ts_ms"]:
+                self._day_open[sym] = {"date": day, **v}
+
+    def day_open(self, symbol: str) -> Optional[Dict[str, Any]]:
+        return self._day_open.get(symbol)
+
+
+def compact_row(row: Dict[str, Any]) -> Dict[str, Any]:
+    """The fields the dashboard draws, from a logged opportunity row (the row itself is untouched)."""
+    applied = row.get("semantic_applied") or {}
+    snapshot = row.get("semantic_snapshot") or {}
+    risk = (snapshot.get("risk_channel") or {}) if isinstance(snapshot, dict) else {}
+    inputs = risk.get("inputs") or {}
+    symbol = (row.get("symbols") or [""])[0]
+    final = _f(row.get("confidence_score")) or 0.0
+    raw = _f(row.get("raw_confidence_score"))
+    return {
+        "id": row.get("id"),
+        "ts_ms": int(row.get("timestamp_ms") or time.time() * 1000),
+        "pair": pair_name(symbol),
+        "buy_venue": venue_of(row.get("buy_source", "")),
+        "sell_venue": venue_of(row.get("sell_source", "")),
+        "buy_price": _f(row.get("buy_price")),
+        "sell_price": _f(row.get("sell_price")),
+        "gap_pips": _f(row.get("estimated_profit_pips")) or 0.0,
+        "confidence": final,
+        "raw_confidence": raw if raw is not None else final,
+        "risk_penalty": _f(applied.get("risk_penalty")) or 0.0,
+        "stale_caution": _f(applied.get("stale_caution")) or 0.0,
+        "older_leg_age_ms": _f(applied.get("older_leg_age_ms")),
+        "applied": bool(applied),
+        # what the risk channel saw when the gap appeared (recorded, applied or not)
+        "risk_ratio": _f(inputs.get("risk_ratio")),
+        "expected_move_bps": _f(inputs.get("expected_move_bps")),
+        "release_proximity": inputs.get("release_proximity"),
+        "risk_reason": risk.get("reason"),
+        "shadow_penalty": _f(risk.get("penalty")) or 0.0,
+    }
+
+
+# ----------------------------------------------------------------------------------------------
+# Router
+# ----------------------------------------------------------------------------------------------
+
+@dataclass
+class UIContext:
+    state: UIState
+    symbols: Callable[[], Iterable[str]]
+    last_ticks: Callable[[], Dict[str, Dict[str, Any]]]
+    legs: Callable[[], List[Dict[str, Any]]]                       # same shape as /live/status legs
+    feed_status: Callable[[], Dict[str, Any]]
+    tick_buffers: Callable[[], Dict[str, Dict[str, Iterable[Dict[str, Any]]]]]
+    currency_bias: Callable[[], Awaitable[Dict[str, Any]]]
+    bridge: Any
+    pairs: Callable[[], Iterable[str]]
+    spot_file: Callable[[], Optional[Path]] = lambda: None
+    to_pips: Callable[[float, str], float] = lambda diff, symbol: diff * (100 if symbol.endswith("JPY") else 10000)
+
+
+class _Timer:
+    def __init__(self) -> None:
+        self.t0 = time.perf_counter()
+
+    def header(self, response: Response, name: str = "app") -> None:
+        response.headers["Server-Timing"] = f"{name};dur={(time.perf_counter() - self.t0) * 1000:.2f}"
+        response.headers["Cache-Control"] = "no-store"
+
+
+def build_router(ctx: UIContext) -> APIRouter:
+    router = APIRouter(prefix="/ui", tags=["retail-ui"])
+    calendar_cache: Dict[str, Any] = {"at": 0.0, "hours": None, "payload": None}
+    seeded = {"done": False}
+
+    # -- snapshot -------------------------------------------------------------------------------
+    @router.get("/snapshot")
+    async def snapshot(response: Response) -> Dict[str, Any]:
+        timer = _Timer()
+        now_ms = int(time.time() * 1000)
+        if not seeded["done"]:
+            seeded["done"] = True
+            await asyncio.to_thread(ctx.state.seed_day_open, ctx.spot_file())
+        try:
+            bias = await ctx.currency_bias()
+        except Exception:      # the snapshot must not fail because the news side is down
+            bias = {}
+        bias_pairs = (bias or {}).get("pairs") or {}
+        legs = ctx.legs()
+        ticks = ctx.last_ticks()
+        pairs = []
+        next_release = None
+        for symbol in ctx.symbols():
+            name = pair_name(symbol)
+            venues = [{
+                "id": leg.get("id"), "venue": venue_of(leg.get("id", "")), "bid": leg.get("bid"), "ask": leg.get("ask"),
+                "age_ms": leg.get("age_ms"), "healthy": leg.get("healthy"), "spread_pips": leg.get("spread_pips"),
+            } for leg in legs if leg.get("symbol") == symbol]
+            mids = [(_f(v["bid"]) + _f(v["ask"])) / 2 for v in venues if _f(v["bid"]) and _f(v["ask"])]
+            tick = ticks.get(symbol) or {}
+            mid = _f(tick.get("mid")) or (sum(mids) / len(mids) if mids else None)
+            ctx.state.observe_mid(symbol, mid, now_ms)
+            opened = ctx.state.day_open(symbol)
+            change_pct = ((mid - opened["mid"]) / opened["mid"] * 100) if (mid and opened) else None
+            er = (bias_pairs.get(name) or {}).get("event_risk") or {}
+            ratio = _f(er.get("risk_ratio"))
+            nr = er.get("next_release") or {}
+            if nr.get("minutes") is not None and (next_release is None or nr["minutes"] < next_release["minutes"]):
+                next_release = {"pair": name, **nr}
+            pairs.append({
+                "symbol": symbol, "pair": name, "mid": mid, "venues": venues,
+                "open": opened, "change_pct": round(change_pct, 4) if change_pct is not None else None,
+                "news": {
+                    "ratio": ratio, "level": news_level(ratio),
+                    "expected_move_bps": _f(er.get("expected_move_bps")),
+                    "normal_move_bps": _f(er.get("baseline_move_bps")),
+                    "baseline_items": er.get("baseline_items"), "recent_items": er.get("recent_scored_items"),
+                    "release_window": er.get("release_proximity"),
+                    "next_release": nr or None, "last_release": er.get("last_release"),
+                },
+                "spark": _spark(ctx.tick_buffers(), symbol, now_ms),
+            })
+        recent = [r for r in ctx.state.rows if now_ms - r["ts_ms"] <= 120_000]
+        best = max(recent, key=lambda r: (r["confidence"], r["gap_pips"]), default=None)
+        if best is not None:
+            best = {**best, "lasted_ms": ctx.state.lasted_ms(best["id"])}
+        out = {
+            "as_of": now_ms, "feed": ctx.feed_status(), "pairs": pairs, "best_opportunity": best,
+            "next_release": next_release, "news_status": (bias or {}).get("status"),
+            "opportunities_today": sum(h["count"] for h in ctx.state.hourly(None)),
+        }
+        timer.header(response)
+        return out
+
+    # -- opportunities ----------------------------------------------------------------------------
+    @router.get("/opportunities")
+    async def opportunities(response: Response, pair: Optional[str] = None, limit: int = 1500,
+                            minutes: int = 480) -> Dict[str, Any]:
+        timer = _Timer()
+        want = pair_name(pair) if pair and pair.lower() != "all" else None
+        since = int(time.time() * 1000) - max(1, minutes) * 60_000
+        rows = [r for r in ctx.state.rows if r["ts_ms"] >= since and (want is None or r["pair"] == want)]
+        rows = rows[-max(1, min(limit, 5000)):]
+        rows = [{**r, "lasted_ms": ctx.state.lasted_ms(r["id"])} for r in rows]
+        lasted = [r["lasted_ms"] for r in rows if r["lasted_ms"] is not None]
+        gaps = [r["gap_pips"] for r in rows]
+        summary = {
+            "count": len(rows),
+            "median_gap_pips": round(statistics.median(gaps), 2) if gaps else None,
+            "share_lasted_over_1s": round(sum(1 for v in lasted if v >= 1000) / len(lasted), 3) if lasted else None,
+            "share_penalised": round(sum(1 for r in rows if r["risk_penalty"] > 0) / len(rows), 3) if rows else None,
+            "share_busy_news": round(sum(1 for r in rows if (r["risk_ratio"] or 0) >= BUSY_RATIO) / len(rows), 3) if rows else None,
+        }
+        out = {"pair": want or "all", "rows": rows, "hourly": ctx.state.hourly(want), "summary": summary}
+        timer.header(response)
+        return out
+
+    # -- prices -----------------------------------------------------------------------------------
+    @router.get("/prices/{symbol:path}")
+    async def prices(symbol: str, response: Response, seconds: int = 120) -> Dict[str, Any]:
+        timer = _Timer()
+        sym = symbol.replace("/", "").upper()
+        since = int(time.time() * 1000) - max(5, min(seconds, 900)) * 1000
+        series = []
+        for source_id, by_symbol in (ctx.tick_buffers() or {}).items():
+            buf = by_symbol.get(sym)
+            if not buf:
+                continue
+            pts = [[t["time_ms"], t["bid"], t["ask"]] for t in list(buf) if t.get("time_ms", 0) >= since]
+            series.append({"source": source_id, "venue": venue_of(source_id), "points": pts})
+        out = {"symbol": sym, "pair": pair_name(sym), "seconds": seconds, "series": series}
+        timer.header(response)
+        return out
+
+    # -- calendar ---------------------------------------------------------------------------------
+    @router.get("/calendar")
+    async def calendar(response: Response, hours: int = 168) -> Dict[str, Any]:
+        timer = _Timer()
+        hours = max(1, min(hours, 168))
+        fresh = time.time() - calendar_cache["at"] < CALENDAR_TTL_S and calendar_cache["hours"] == hours
+        if not fresh:
+            try:
+                payload = await asyncio.to_thread(
+                    ctx.bridge._fetch_json, "/calendar/upcoming",
+                    {"currencies": ",".join(CURRENCIES), "hours": hours}, record=False)
+                calendar_cache.update(at=time.time(), hours=hours, payload={"available": True, **payload})
+            except Exception as exc:     # never raise at the REST boundary
+                stale = calendar_cache["payload"]
+                calendar_cache.update(at=time.time(), hours=hours, payload=(
+                    {**stale, "stale": True} if stale else
+                    {"available": False, "releases": [], "detail": f"calendar unavailable: {exc}"}))
+        out = calendar_cache["payload"]
+        timer.header(response)
+        return out
+
+    # -- news -------------------------------------------------------------------------------------
+    @router.get("/news")
+    async def news(response: Response, limit: int = 80) -> Dict[str, Any]:
+        timer = _Timer()
+        try:
+            bias = await ctx.currency_bias()
+        except Exception:
+            bias = {}
+        baselines = {p: _f(((v or {}).get("event_risk") or {}).get("baseline_move_bps"))
+                     for p, v in ((bias or {}).get("pairs") or {}).items()}
+        items = await asyncio.to_thread(_merged_news, ctx, max(10, min(limit, 300)), baselines)
+        now_ms = int(time.time() * 1000)
+        stamps = [it["received_ms"] for it in items if it.get("received_ms")]
+        pulse = [0] * 24      # headlines per 5 minutes over the last 2 hours, oldest first
+        for ts in stamps:
+            age = now_ms - ts
+            if 0 <= age < 7_200_000:
+                pulse[23 - int(age // 300_000)] += 1
+        out = {
+            "items": items,
+            "counts": {"last_5_min": sum(1 for t in stamps if now_ms - t < 300_000),
+                       "last_30_min": sum(1 for t in stamps if now_ms - t < 1_800_000),
+                       "pulse_5min_2h": pulse},
+            "pairs": {p: {"ratio": _f(((v or {}).get("event_risk") or {}).get("risk_ratio")),
+                          "level": news_level(_f(((v or {}).get("event_risk") or {}).get("risk_ratio")))}
+                      for p, v in ((bias or {}).get("pairs") or {}).items()},
+        }
+        timer.header(response)
+        return out
+
+    return router
+
+
+def _spark(buffers: Dict[str, Dict[str, Iterable[Dict[str, Any]]]], symbol: str, now_ms: int,
+           points: int = 40, window_ms: int = 480_000) -> List[float]:
+    """Mid price, one value per bucket over the last 8 minutes (first venue with data)."""
+    for by_symbol in (buffers or {}).values():
+        buf = by_symbol.get(symbol)
+        if not buf:
+            continue
+        ticks = [t for t in list(buf) if now_ms - t.get("time_ms", 0) <= window_ms]
+        if len(ticks) < 2:
+            continue
+        step = max(1, len(ticks) // points)
+        return [round(float(t["mid"]), 6) for t in ticks[::step]][-points:]
+    return []
+
+
+def _merged_news(ctx: UIContext, limit: int, baselines: Dict[str, Optional[float]]) -> List[Dict[str, Any]]:
+    """One entry per headline across all pairs, newest first, with every pair's score."""
+    merged: Dict[str, Dict[str, Any]] = {}
+    for pair in ctx.pairs():
+        try:
+            history = ctx.bridge.get_analysis_history(pair, limit).get("items", [])
+        except Exception:
+            history = []
+        for item in history:
+            feed = item.get("feed") or {}
+            key = str(item.get("event_id") or feed.get("url") or feed.get("headline"))
+            entry = merged.get(key)
+            if entry is None:
+                entry = merged[key] = {
+                    "id": item.get("event_id"), "headline": feed.get("headline"),
+                    "source": str(feed.get("source") or "").replace("RSS (", "").rstrip(")"),
+                    "url": feed.get("url"), "received_at": feed.get("timestamp"),
+                    "received_ms": _iso_ms(feed.get("timestamp")),
+                    "published_at": feed.get("publisher_time"), "published_ms": _iso_ms(feed.get("publisher_time")),
+                    "sentiment": _f(item.get("sentiment_score")), "confidence": _f(item.get("confidence")),
+                    "drivers": [d.get("label") for d in (item.get("key_drivers") or [])][:3],
+                    "affected": item.get("affected_symbols") or [], "pairs": {}, "release": None,
+                }
+            for p, score in (item.get("pair_scores") or {}).items():
+                if p in entry["pairs"]:
+                    continue
+                exp = _f(score.get("expected_move_bps"))
+                if exp is None and _f(score.get("magnitude")) is not None:
+                    exp = abs(_f(score.get("magnitude"))) * 1e4
+                base = baselines.get(p)
+                ratio = round(exp / base, 2) if (exp is not None and base) else None
+                entry["pairs"][p] = {"expected_move_bps": round(exp, 2) if exp is not None else None,
+                                     "ratio_to_normal": ratio, "basis": score.get("basis"),
+                                     "priced_in": score.get("priced_in"),
+                                     "post_arrival_move_bps": _f(score.get("post_arrival_move_bps"))}
+                rel = score.get("release")
+                if rel and entry["release"] is None:
+                    entry["release"] = {**rel, "priced_in": score.get("priced_in")}
+    items = sorted(merged.values(), key=lambda e: e.get("received_ms") or 0, reverse=True)[:limit]
+    for it in items:
+        # The text model scores every pair for every headline, so which currencies a headline is
+        # about comes from the research tagger (the same one the study used), not from the scores.
+        currencies = [c for c in _tag_currencies(it.get("headline") or "") if c in CURRENCIES]
+        if it["release"] and it["release"].get("release_currency") in CURRENCIES:
+            currencies = sorted(set(currencies) | {it["release"]["release_currency"]})
+        it["currencies"] = currencies
+        it["relevant_pairs"] = [p for p in it["pairs"] if set(p.split("/")) & set(currencies)]
+        ratios = [it["pairs"][p]["ratio_to_normal"] for p in it["relevant_pairs"]
+                  if it["pairs"][p]["ratio_to_normal"] is not None]
+        top = max(ratios) if ratios else None
+        it["top_ratio"] = top
+        it["level"] = "release" if it["release"] else ("not_fx" if not currencies else news_level(top))
+        it["delay_ms"] = (it["received_ms"] - it["published_ms"]) if (it["received_ms"] and it["published_ms"]) else None
+    return items
+
+
+def _tag_currencies(text: str) -> List[str]:
+    try:
+        from research.data.tagging import tag_currencies
+    except Exception:        # research package absent: no tagging rather than a failed route
+        return []
+    try:
+        return tag_currencies(text)
+    except Exception:
+        return []

@@ -328,6 +328,19 @@ def _semantic_snapshot(row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         logger.warning(f"Semantic snapshot failed: {e}")
         return None
 
+# Retail dashboard (/ui/*): display-only state fed after the recorder (see ui_routes).
+from backend.server import ui_routes
+
+ui_state = ui_routes.UIState()
+
+
+def _ui_observe(row: Dict[str, Any]) -> None:
+    try:
+        ui_state.observe_row(row)
+    except Exception as e:      # display only: never disturbs detection or the recorder
+        logger.warning(f"UI state update failed: {e}")
+
+
 # v4.0: Orderbook Streaming Service
 orderbook_service: Optional[OrderbookService] = None
 
@@ -413,6 +426,7 @@ def _reset_market_caches() -> None:
         bar_aggregators[symbol] = MultiIntervalAggregator(DEFAULT_INTERVALS, ws_manager)
     ws_manager.reset_feed_state()
     live_opportunities.clear()
+    ui_state.rows.clear()
 
 
 async def _start_orderbook_service(symbols: Optional[List[str]] = None) -> None:
@@ -519,6 +533,7 @@ async def _start_live(setup) -> None:
         if rec is not None and rec.session_dir is not None:
             with (rec.session_dir / "opportunities.jsonl").open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(row) + "\n")
+        _ui_observe(row)        # after the row is written; reads it, never changes it
 
     multi_source_streamer.on_arbitrage(_log_live_opportunity)
 
@@ -556,8 +571,15 @@ async def _start_live(setup) -> None:
                               currency_bias=True if shadow else None,
                               apply_direction=False if shadow else True)
 
+    async def _broadcast_scored(message):
+        try:
+            ui_state.note_scored(message)       # how long the gap lasted, for the retail dashboard
+        except Exception as e:
+            logger.warning(f"UI persistence note failed: {e}")
+        await ws_manager.broadcast_arbitrage(message)
+
     multi_source_streamer.on_arbitrage(InProcessScorer(
-        _scoring_engine, ws_manager.broadcast_arbitrage, redis_connected=lambda: _redis._is_connected))
+        _scoring_engine, _broadcast_scored, redis_connected=lambda: _redis._is_connected))
 
     # Real depth to the dashboard's orderbook panel (hubs poll on their own threads).
     loop = asyncio.get_running_loop()
@@ -1025,6 +1047,49 @@ PROJECT_ROOT = Path(__file__).parent.parent.parent
 FRONTEND_DIR = PROJECT_ROOT / "frontend"
 if FRONTEND_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
+
+
+def _ui_legs() -> List[Dict[str, Any]]:
+    """Venue legs in the /live/status shape (subset), for the retail dashboard."""
+    if not live_feed_setup:
+        return []
+    now_ms = int(time.time() * 1000)
+    out = []
+    for src in live_feed_setup.sources:
+        q = src.hub.latest(src.contract.instrument_key)
+        out.append({"id": src.source_id, "symbol": src.symbol, "provider": src.contract.provider,
+                    "bid": q.bid if q else None, "ask": q.ask if q else None,
+                    "spread_pips": round(to_pips(q.ask - q.bid, src.symbol), 4) if q and q.two_sided else None,
+                    "age_ms": now_ms - q.recv_ts_ms if q else None, "recv_ts_ms": q.recv_ts_ms if q else None,
+                    "healthy": src.is_healthy()})
+    return out
+
+
+async def _ui_currency_bias() -> Dict[str, Any]:
+    payload = (await asyncio.to_thread(currency_bias_client.refresh) if currency_bias_client.due()
+               else currency_bias_client.latest())
+    return payload or {}
+
+
+def _ui_spot_file() -> Optional[Path]:
+    rec = getattr(live_feed_setup, "recorder", None) if live_feed_setup else None
+    session_dir = getattr(rec, "session_dir", None) if rec is not None else None
+    return Path(session_dir) / "spot.jsonl" if session_dir else None
+
+
+app.include_router(ui_routes.build_router(ui_routes.UIContext(
+    state=ui_state,
+    symbols=lambda: list(DEFAULT_SYMBOLS),
+    last_ticks=lambda: ws_manager.last_ticks,
+    legs=_ui_legs,
+    feed_status=lambda: {"mode": feed_state.get("mode"), "replay_session": feed_state.get("replay_session")},
+    tick_buffers=lambda: getattr(multi_source_streamer, "_tick_buffers", {}) if multi_source_streamer else {},
+    currency_bias=_ui_currency_bias,
+    bridge=sentiment_bridge,
+    pairs=lambda: sorted(_sentiment_pair_allowlist),
+    spot_file=_ui_spot_file,
+    to_pips=to_pips,
+)))
 
 
 # ============================================================================

@@ -1,0 +1,129 @@
+"""Display-only /ui routes for the retail dashboard."""
+import copy
+import json
+import time
+from collections import deque
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from backend.server import ui_routes
+
+
+def _row(i, pair="EURUSD", penalty=0.03, ratio=2.1, ts=None):
+    return {
+        "id": f"cross_source_{pair}_{i}", "type": "cross_source", "symbols": [pair],
+        "buy_source": f"spot_truefx_{pair.lower()}", "sell_source": f"spot_kraken_{pair.lower()}",
+        "buy_price": 1.08452, "sell_price": 1.08461, "estimated_profit_pips": 0.9, "confidence_score": 0.72,
+        "raw_confidence_score": 0.75, "timestamp_ms": ts or int(time.time() * 1000) - i * 1000,
+        "semantic_applied": {"mode": "risk", "risk_penalty": penalty, "stale_caution": 0.0, "older_leg_age_ms": 400},
+        "semantic_snapshot": {"risk_channel": {"penalty": penalty, "reason": "expected move 23 bps, 2.1x normal",
+                                               "inputs": {"risk_ratio": ratio, "expected_move_bps": 23.0,
+                                                          "release_proximity": None}}},
+    }
+
+
+class FakeBridge:
+    def __init__(self, calendar_ok=True):
+        self.calendar_ok = calendar_ok
+
+    def _fetch_json(self, path, query, record=True):
+        if not self.calendar_ok:
+            raise OSError("connection refused")
+        assert path == "/calendar/upcoming"
+        return {"releases": [{"utc": "2026-11-26T13:30:00Z", "currency": "USD", "event": "CPI y/y", "impact": "High",
+                              "forecast": "3.2%", "previous": "3.4%", "minutes_from_now": 18}]}
+
+    def get_analysis_history(self, pair, limit):
+        now = time.time()
+        item = {
+            "event_id": "e1", "sentiment_score": -0.4, "confidence": 0.7, "affected_symbols": ["EUR/USD"],
+            "key_drivers": [{"label": "FinBERT: NEGATIVE"}],
+            "feed": {"headline": "ECB official signals a rate cut could come sooner", "source": "RSS (bloomberg.com)",
+                     "url": "https://example.com/a", "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(now - 60)),
+                     "publisher_time": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(now - 300))},
+            "pair_scores": {"EUR/USD": {"magnitude": 0.0024, "basis": "news"}, "USD/JPY": {"magnitude": 0.001}},
+        }
+        return {"items": [item]}
+
+
+def _client(bridge=None, rows=()):
+    state = ui_routes.UIState()
+    for r in rows:
+        state.observe_row(r)
+    buffers = {"spot_kraken_eurusd": {"EURUSD": deque(
+        [{"time_ms": int(time.time() * 1000) - k * 1000, "mid": 1.0846, "bid": 1.0845, "ask": 1.0847} for k in range(60, 0, -1)])}}
+
+    async def bias():
+        return {"status": "ok", "pairs": {"EUR/USD": {"event_risk": {
+            "risk_ratio": 2.4, "expected_move_bps": 12.0, "baseline_move_bps": 5.0,
+            "next_release": {"minutes": 18, "event": "CPI y/y"}}}}}
+
+    ctx = ui_routes.UIContext(
+        state=state, symbols=lambda: ["EURUSD"], last_ticks=lambda: {"EURUSD": {"mid": 1.0846}},
+        legs=lambda: [{"id": "spot_kraken_eurusd", "symbol": "EURUSD", "bid": 1.0845, "ask": 1.0847, "age_ms": 300, "healthy": True}],
+        feed_status=lambda: {"mode": "live"}, tick_buffers=lambda: buffers, currency_bias=bias,
+        bridge=bridge or FakeBridge(), pairs=lambda: ["EUR/USD"])
+    app = FastAPI()
+    app.include_router(ui_routes.build_router(ctx))
+    return TestClient(app), state
+
+
+def test_observe_row_never_changes_the_recorded_row():
+    row = _row(1)
+    before = json.dumps(row, sort_keys=True)
+    state = ui_routes.UIState()
+    state.observe_row(row)
+    assert json.dumps(row, sort_keys=True) == before
+    assert state.rows[0]["pair"] == "EUR/USD" and state.rows[0]["risk_penalty"] == 0.03
+
+
+def test_snapshot_shape_and_timing_header():
+    client, _ = _client(rows=[_row(i) for i in range(5)])
+    r = client.get("/ui/snapshot")
+    assert r.status_code == 200 and "Server-Timing" in r.headers
+    body = r.json()
+    p = body["pairs"][0]
+    assert p["pair"] == "EUR/USD" and p["news"]["level"] == "busy" and p["news"]["ratio"] == 2.4
+    assert p["open"]["mid"] == 1.0846 and p["change_pct"] == 0.0
+    assert len(p["spark"]) >= 2
+    assert body["best_opportunity"]["pair"] == "EUR/USD" and body["next_release"]["minutes"] == 18
+    assert body["opportunities_today"] == 5
+
+
+def test_opportunities_rows_hourly_and_lasted():
+    rows = [_row(i, penalty=0.03 if i % 2 else 0.0) for i in range(10)]
+    client, state = _client(rows=rows)
+    state.note_scored({"opportunity": {"id": rows[0]["id"]}, "persistence": {"duration_ms": 1600}})
+    body = client.get("/ui/opportunities?pair=EUR/USD").json()
+    assert body["summary"]["count"] == 10 and body["summary"]["share_penalised"] == 0.5
+    assert sum(h["count"] for h in body["hourly"]) == 10
+    lasted = {r["id"]: r["lasted_ms"] for r in body["rows"]}
+    assert lasted[rows[0]["id"]] == 1600
+    assert client.get("/ui/opportunities?pair=USD/JPY").json()["summary"]["count"] == 0
+
+
+def test_prices_history_per_venue():
+    client, _ = _client()
+    body = client.get("/ui/prices/EUR%2FUSD?seconds=30").json()
+    assert body["symbol"] == "EURUSD" and body["series"][0]["venue"] == "kraken"
+    assert 25 <= len(body["series"][0]["points"]) <= 31
+
+
+def test_calendar_proxy_and_clean_failure():
+    ok, _ = _client()
+    assert ok.get("/ui/calendar").json()["releases"][0]["event"] == "CPI y/y"
+    down, _ = _client(bridge=FakeBridge(calendar_ok=False))
+    body = down.get("/ui/calendar").json()
+    assert body["available"] is False and body["releases"] == []
+
+
+def test_news_merges_scores_tags_currencies_and_levels():
+    client, _ = _client()
+    body = client.get("/ui/news").json()
+    item = body["items"][0]
+    assert item["currencies"] == ["EUR"] and item["relevant_pairs"] == ["EUR/USD"]
+    assert item["pairs"]["EUR/USD"]["expected_move_bps"] == 24.0
+    assert item["pairs"]["EUR/USD"]["ratio_to_normal"] == 4.8 and item["level"] == "very_busy"
+    assert item["delay_ms"] == 240_000
+    assert body["counts"]["last_5_min"] == 1 and sum(body["counts"]["pulse_5min_2h"]) == 1
