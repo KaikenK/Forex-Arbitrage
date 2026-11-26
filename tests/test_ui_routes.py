@@ -101,6 +101,9 @@ def test_opportunities_rows_hourly_and_lasted():
     lasted = {r["id"]: r["lasted_ms"] for r in body["rows"]}
     assert lasted[rows[0]["id"]] == 1600
     assert client.get("/ui/opportunities?pair=USD/JPY").json()["summary"]["count"] == 0
+    newest = max(r["timestamp_ms"] for r in rows)
+    # rows are 1 s apart: the newest three are within 2.5 s of the newest
+    assert client.get(f"/ui/opportunities?since_ms={newest - 2500}").json()["summary"]["count"] == 3
 
 
 def test_prices_history_per_venue():
@@ -108,6 +111,24 @@ def test_prices_history_per_venue():
     body = client.get("/ui/prices/EUR%2FUSD?seconds=30").json()
     assert body["symbol"] == "EURUSD" and body["series"][0]["venue"] == "kraken"
     assert 25 <= len(body["series"][0]["points"]) <= 31
+
+
+def test_minute_bars_from_tick_buffers_and_recording(tmp_path):
+    client, state = _client()
+    body = client.get("/ui/bars/EURUSD?minutes=10").json()
+    assert body["venue"] == "kraken" and 1 <= len(body["bars"]) <= 3
+    t, o, h, low, c, n = body["bars"][0]
+    assert t % 60_000 == 0 and low <= o <= h and n >= 1
+    # a second fold adds nothing new (no double counting)
+    assert state.fold_ticks({"spot_kraken_eurusd": {"EURUSD": []}}) == 0
+    spot = tmp_path / "spot.jsonl"
+    now = int(time.time() * 1000)
+    spot.write_text("\n".join(json.dumps({"symbol": "GBPUSD", "provider": "truefx", "bid": 1.30 + i * 1e-5,
+                                          "ask": 1.30 + i * 1e-5 + 2e-5, "recv_ts_ms": now - (100 - i) * 1000})
+                              for i in range(100)), encoding="utf-8")
+    assert state.seed_bars(spot) == 99
+    seeded = state.bars("GBPUSD", 10)
+    assert seeded["venue"] == "truefx" and sum(b[5] for b in seeded["bars"]) == 100
 
 
 def test_calendar_proxy_and_clean_failure():

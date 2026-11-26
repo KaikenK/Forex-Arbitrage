@@ -34,6 +34,7 @@ CURRENCIES = ("USD", "EUR", "GBP", "JPY", "CHF", "INR")
 BUSY_RATIO = 1.5           # news at 1.5x normal or more counts as busy (matches the risk channel's ramp)
 VERY_BUSY_RATIO = 3.0      # the risk penalty saturates at 3x normal
 CALENDAR_TTL_S = 60.0
+FOLD_EVERY_S = 5.0         # tick buffers hold minutes, so folding every few seconds loses nothing
 
 
 def pair_name(symbol: str) -> str:
@@ -86,6 +87,8 @@ class UIState:
         self._max_durations = durations
         self._hourly: Dict[tuple, Dict[str, Any]] = {}
         self._day_open: Dict[str, Dict[str, Any]] = {}
+        self._bars = {}
+        self._folded_to = {}
 
     # -- opportunities -------------------------------------------------------------------------
     def observe_row(self, row: Dict[str, Any]) -> None:
@@ -167,6 +170,83 @@ class UIState:
     def day_open(self, symbol: str) -> Optional[Dict[str, Any]]:
         return self._day_open.get(symbol)
 
+    # -- one-minute bars -------------------------------------------------------------------------
+    # The streamer keeps only ~500 ticks per venue (minutes at 1 Hz), so charts that span hours
+    # need their own bars. Folded from the tick buffers every few seconds and, once, from today's
+    # recording. Keyed by (symbol, venue); mid prices; capped at one day.
+    _bars: Dict[tuple, "OrderedDict[int, List[float]]"]
+    _folded_to: Dict[tuple, int]
+
+    def _bar_add(self, symbol: str, venue: str, ts_ms: int, mid: float) -> None:
+        if not hasattr(self, "_bars"):
+            self._bars, self._folded_to = {}, {}
+        key = (symbol, venue)
+        bars = self._bars.setdefault(key, OrderedDict())
+        minute = ts_ms - ts_ms % 60_000
+        bar = bars.get(minute)
+        if bar is None:
+            bars[minute] = [mid, mid, mid, mid, 1]
+            while len(bars) > 1440:
+                bars.popitem(last=False)
+        else:
+            bar[1] = max(bar[1], mid)
+            bar[2] = min(bar[2], mid)
+            bar[3] = mid
+            bar[4] += 1
+
+    def fold_ticks(self, buffers: Dict[str, Dict[str, Iterable[Dict[str, Any]]]]) -> int:
+        if not hasattr(self, "_bars"):
+            self._bars, self._folded_to = {}, {}
+        added = 0
+        for source_id, by_symbol in (buffers or {}).items():
+            venue = venue_of(source_id)
+            for symbol, buf in by_symbol.items():
+                key = (symbol, venue)
+                last = self._folded_to.get(key, 0)
+                newest = last
+                for t in list(buf):
+                    ts, mid = int(t.get("time_ms") or 0), _f(t.get("mid"))
+                    if ts > last and mid:
+                        self._bar_add(symbol, venue, ts, mid)
+                        newest = max(newest, ts)
+                        added += 1
+                self._folded_to[key] = newest
+        return added
+
+    def seed_bars(self, spot_file: Optional[Path], max_rows: int = 2_000_000) -> int:
+        """Today's recording (one row per venue quote), so bars start when the recorder did."""
+        if spot_file is None or not spot_file.is_file():
+            return 0
+        n = 0
+        try:
+            with spot_file.open("r", encoding="utf-8") as fh:
+                for n, line in enumerate(fh):
+                    if n >= max_rows:
+                        break
+                    try:
+                        q = json.loads(line)
+                    except ValueError:
+                        continue
+                    bid, ask, ts = _f(q.get("bid")), _f(q.get("ask")), q.get("recv_ts_ms")
+                    sym, venue = q.get("symbol"), q.get("provider")
+                    if sym and venue and bid and ask and ts:
+                        self._bar_add(sym, str(venue), int(ts), (bid + ask) / 2)
+        except OSError:
+            return 0
+        return n
+
+    def bars(self, symbol: str, minutes: int) -> Dict[str, Any]:
+        if not hasattr(self, "_bars"):
+            return {"venue": None, "bars": []}
+        candidates = [(venue, b) for (sym, venue), b in self._bars.items() if sym == symbol and b]
+        if not candidates:
+            return {"venue": None, "bars": []}
+        # one venue's prices (mixing venues would add their basis to the line); prefer the fuller one
+        venue, bars = max(candidates, key=lambda vb: (len(vb[1]), vb[0] == "truefx"))
+        since = int(time.time() * 1000) - minutes * 60_000
+        return {"venue": venue, "bars": [[t, *[round(v, 6) for v in bar[:4]], bar[4]]
+                                          for t, bar in bars.items() if t >= since]}
+
 
 def compact_row(row: Dict[str, Any]) -> Dict[str, Any]:
     """The fields the dashboard draws, from a logged opportunity row (the row itself is untouched)."""
@@ -233,15 +313,32 @@ def build_router(ctx: UIContext) -> APIRouter:
     router = APIRouter(prefix="/ui", tags=["retail-ui"])
     calendar_cache: Dict[str, Any] = {"at": 0.0, "hours": None, "payload": None}
     seeded = {"done": False}
+    folder: Dict[str, Any] = {"task": None}
+
+    async def _fold_forever() -> None:
+        while True:
+            try:
+                ctx.state.fold_ticks(ctx.tick_buffers())
+            except Exception:          # display only; try again next round
+                pass
+            await asyncio.sleep(FOLD_EVERY_S)
+
+    async def _ensure_started() -> None:
+        """First /ui request: seed from today's recording, then keep folding ticks into bars."""
+        if not seeded["done"]:
+            seeded["done"] = True
+            spot = ctx.spot_file()
+            await asyncio.to_thread(ctx.state.seed_day_open, spot)
+            await asyncio.to_thread(ctx.state.seed_bars, spot)
+        if folder["task"] is None or folder["task"].done():
+            folder["task"] = asyncio.create_task(_fold_forever())
 
     # -- snapshot -------------------------------------------------------------------------------
     @router.get("/snapshot")
     async def snapshot(response: Response) -> Dict[str, Any]:
         timer = _Timer()
         now_ms = int(time.time() * 1000)
-        if not seeded["done"]:
-            seeded["done"] = True
-            await asyncio.to_thread(ctx.state.seed_day_open, ctx.spot_file())
+        await _ensure_started()
         try:
             bias = await ctx.currency_bias()
         except Exception:      # the snapshot must not fail because the news side is down
@@ -296,10 +393,13 @@ def build_router(ctx: UIContext) -> APIRouter:
     # -- opportunities ----------------------------------------------------------------------------
     @router.get("/opportunities")
     async def opportunities(response: Response, pair: Optional[str] = None, limit: int = 1500,
-                            minutes: int = 480) -> Dict[str, Any]:
+                            minutes: int = 480, since_ms: Optional[int] = None) -> Dict[str, Any]:
+        """All rows in the window, or with `since_ms` only the rows newer than that (incremental)."""
         timer = _Timer()
         want = pair_name(pair) if pair and pair.lower() != "all" else None
         since = int(time.time() * 1000) - max(1, minutes) * 60_000
+        if since_ms is not None:
+            since = max(since, since_ms + 1)
         rows = [r for r in ctx.state.rows if r["ts_ms"] >= since and (want is None or r["pair"] == want)]
         rows = rows[-max(1, min(limit, 5000)):]
         rows = [{**r, "lasted_ms": ctx.state.lasted_ms(r["id"])} for r in rows]
@@ -330,6 +430,17 @@ def build_router(ctx: UIContext) -> APIRouter:
             pts = [[t["time_ms"], t["bid"], t["ask"]] for t in list(buf) if t.get("time_ms", 0) >= since]
             series.append({"source": source_id, "venue": venue_of(source_id), "points": pts})
         out = {"symbol": sym, "pair": pair_name(sym), "seconds": seconds, "series": series}
+        timer.header(response)
+        return out
+
+    # -- one-minute bars ----------------------------------------------------------------------------
+    @router.get("/bars/{symbol:path}")
+    async def bars(symbol: str, response: Response, minutes: int = 480) -> Dict[str, Any]:
+        timer = _Timer()
+        await _ensure_started()
+        ctx.state.fold_ticks(ctx.tick_buffers())       # include the last few seconds
+        sym = symbol.replace("/", "").upper()
+        out = {"symbol": sym, "pair": pair_name(sym), **ctx.state.bars(sym, max(1, min(minutes, 1440)))}
         timer.header(response)
         return out
 
