@@ -56,18 +56,43 @@ Separately, 190 of 743 rows in the original V1 USD/INR set (26%) are demo headli
      meaning receipt.
 2. Stories published more than 120 minutes before arrival still enter the news component at their own time,
    but are no longer event-risk inputs.
-3. A story counts as an event-risk input only for a pair that contains a currency tagged in the headline
-   (`currency_bias_core.tag_currencies`), or a pair the release model scored for a matched release
-   (`basis == "release"`).
-4. New ratio: the mean expected move per input over the last 60 minutes, divided by the same mean over 24
-   hours. The 24-hour baseline still needs at least 20 inputs. The displayed `expected_move_bps` is
-   unchanged (the hour's largest decaying move).
-5. The seen-headline list persists across restarts (`artifacts/history/currency_bias_seen.jsonl`). A story
-   re-sent after a restart keeps the time it was first seen.
+3. A story counts as an event-risk input only for a pair that contains one of these currencies, or that
+   the release model scored for a matched release (`basis == "release"`). The currencies are:
+   - those tagged in the headline (`currency_bias_core.tag_currencies`);
+   - those named by a macro-data headline, meaning a country name plus an indicator term
+     (`macro_currencies`). This is needed because the research tagger requires FX context and so missed
+     "Germany November flash manufacturing PMI 55.0 vs 54.0 expected".
+4. New ratio: the mean expected move per input over the last 60 minutes, divided by the same mean over
+   **7 days**. The baseline still needs at least 20 inputs. Only about 8–10 fresh, relevant headlines per
+   pair per day reach the service, so a 24-hour baseline would never warm up. The displayed
+   `expected_move_bps` is unchanged (the hour's largest decaying move).
+5. The seen-headline list and the risk inputs both persist across restarts, in `artifacts/history/`:
+   - `currency_bias_seen.jsonl`: a story re-sent after a restart keeps the time it was first seen;
+   - `currency_bias_risk_inputs.jsonl`: the 7-day baseline survives restarts.
 6. The service serves `pooled_multipair_clean` when that artifact is present.
 7. Shadow rows also log `risk_ratio` and `release_proximity`.
 
 The H6 news-component formula (`currency_bias_core.py`, byte-identical to the research copy) is unchanged.
+
+### Replay check (inputs only; no outcome read)
+
+`tools/replay_risk_ratio.py` replays the pulled cloud prediction log through both versions:
+- **Data:** 21–26 Nov 2026, 584 headlines, 548 of them with a publisher time.
+- **Fresh vs old:** 100 headlines (18% of those with a publisher time) were published more than 2 hours
+  before receipt.
+- **Sampling:** every 5 minutes. "Penalised" is the share of warm samples with a ratio above 1; "at cap"
+  is a ratio of 3 or more.
+
+| Pair | Old: penalised | Old: at cap | New: warm | New: penalised | New: at cap |
+|---|---|---|---|---|---|
+| EUR/USD | 68% | 4% | 44% | 15% | 0% |
+| GBP/USD | 65% | 2% | 33% | 5% | 0% |
+| USD/JPY | 68% | 2% | 32% | 5% | 0% |
+| USD/CHF | 67% | 2% | 30% | 6% | 0% |
+
+"New: warm" is below 100% only because the replay starts with an empty baseline; the live service keeps
+its inputs across restarts. These are time shares. The per-opportunity share (78–95% under the old
+ratio) is higher because opportunities cluster in busy hours.
 
 ## 4. Proposed handling (for the owner to decide)
 
