@@ -64,6 +64,7 @@ def shadow_row(row: Mapping[str, Any], snapshot: Optional[Mapping[str, Any]], pa
     applied = apply_to_row(adjusted_row, copy.deepcopy(snapshot) if snapshot else None,
                            older_leg_age_ms=older_leg_age_ms)
     window = (snapshot or {}).get("window_bias") or {}
+    risk_inputs = (((snapshot or {}).get("risk_channel") or {}).get("inputs") or {})
     now = clock()
     cache = pair_cache or {}
     return {
@@ -75,6 +76,10 @@ def shadow_row(row: Mapping[str, Any], snapshot: Optional[Mapping[str, Any]], pa
         "adjusted_confidence_score": adjusted_row["confidence_score"],
         "risk_penalty": applied["risk_penalty"],
         "risk_unavailable": applied["risk_unavailable"],
+        # The penalty's two inputs, so an analysis can tell a busy-news penalty from a release one
+        # and test the ratio itself rather than only its clipped penalty.
+        "risk_ratio": risk_inputs.get("risk_ratio"),
+        "release_proximity": risk_inputs.get("release_proximity"),
         "stale_caution": applied["stale_caution"],
         "older_leg_age_ms": older_leg_age_ms,
         "window_direction_v1": window.get("direction"),

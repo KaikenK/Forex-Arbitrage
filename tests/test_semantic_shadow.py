@@ -59,9 +59,20 @@ def test_shadow_row_copies_its_inputs_and_adjusts_confidence():
     assert out["adjusted_confidence_score"] == pytest.approx(0.5 - 0.06 - 0.025, abs=1e-3)
     assert (out["window_direction_v1"], out["window_direction_currency_index"]) == ("risk_off", "risk_on")
     assert out["window_filtered"]["item_count"] == 2 and out["shadow_inputs_age_seconds"] == 10.0
+    assert out["risk_ratio"] is None and out["release_proximity"] is None   # no inputs in this snapshot
     missing = sh.shadow_row(row, None, "EUR/USD", None, older_leg_age_ms=None, clock=lambda: 100.0)
     assert missing["adjusted_confidence_score"] == 0.5 and missing["risk_unavailable"] is True
     assert missing["window_filtered"] is None and missing["shadow_inputs_age_seconds"] is None
+    assert missing["risk_ratio"] is None and missing["release_proximity"] is None
+
+
+def test_shadow_row_logs_the_risk_penalty_inputs():
+    row = {"id": "cross_EURUSD_2", "type": "cross_source", "timestamp_ms": STAMP_MS, "confidence_score": 0.5}
+    proximity = {"phase": "pre_release", "minutes": 4.0, "currency": "USD", "event": "CPI m/m"}
+    snapshot = {"risk_channel": {"penalty": 0.045, "inputs": {"expected_move_bps": 30.0, "risk_ratio": 1.5,
+                                                              "release_proximity": proximity}}}
+    out = sh.shadow_row(row, snapshot, "EUR/USD", None, older_leg_age_ms=None, clock=lambda: 100.0)
+    assert out["risk_ratio"] == 1.5 and out["release_proximity"] == proximity
 
 
 def test_writer_files_rows_by_the_opportunitys_utc_date(tmp_path):
