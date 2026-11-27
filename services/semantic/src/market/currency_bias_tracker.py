@@ -51,14 +51,44 @@ NOVELTY_TOP_K = 5
 NOVELTY_MIN_CONTEXT = 3
 MAX_HISTORY_VALUES = 5000
 RISK_LOOKBACK_MINUTES = 60.0
-RISK_BASELINE_HOURS = 24.0              # the pair's "normal" expected move: mean over 24 h
+# The pair's "normal" expected move: the mean over 7 days. Only ~8-10 fresh, relevant headlines
+# per pair per day reach the service (cloud log, 21-26 Nov 2026), so a 24 h window never held
+# the 20 inputs a stable mean needs. The inputs persist (`risk_file`), so a restart keeps them.
+RISK_BASELINE_HOURS = 168.0
 RISK_BASELINE_MIN_ITEMS = 20            # fewer scored items -> baseline warming up, no ratio
 # A story published this long before it reached us is old news: it still enters the news
 # component at its publisher time, but not the event-risk inputs (restart and backlog bursts
 # of hours-old RSS items used to read as a burst of fresh news).
 RISK_INPUT_MAX_AGE_MINUTES = 120.0
-RATIO_METHOD = "mean expected move per relevant headline: last 60 min / last 24 h"
+RATIO_METHOD = "mean expected move per relevant headline: last 60 min / last 7 days"
 LIVE_PAIRS: tuple[str, ...] = ("EUR/USD", "GBP/USD", "USD/JPY", "USD/CHF", "USD/INR")
+
+# Event-risk relevance only (the news component keeps the research tagger, currency_bias_core):
+# a macro-data headline naming a country is about that country's currency. The research tagger
+# needs FX context, so "Germany November flash manufacturing PMI 55.0 vs 54.0 expected" had no
+# currency. Engineering default, not a research result.
+MACRO_TERMS = re.compile(
+    r"\b(cpi|ppi|pmi|pce|gdp|inflation|payrolls?|non-farm|nonfarm|jobless claims|unemployment|employment change|"
+    r"retail sales|trade balance|trade deficit|trade surplus|current account|industrial production|"
+    r"consumer confidence|consumer sentiment|business confidence|ifo|zew|tankan|housing starts|durable goods|"
+    r"international transactions|rate decision|interest rates?|rate cut|rate hike|monetary policy)\b",
+    re.IGNORECASE)
+COUNTRY_CURRENCY: tuple[tuple[re.Pattern, str], ...] = tuple(
+    (re.compile(pattern, flags), code) for pattern, flags, code in (
+        (r"\bU\.?S\.?\b|\bUnited States\b|\bAmerican?\b", 0, "USD"),
+        (r"\b(euro area|euro zone|germany|german|france|french|italy|italian|spain|spanish)\b", re.IGNORECASE, "EUR"),
+        (r"\bU\.?K\.?\b|\b(britain|british|united kingdom)\b", re.IGNORECASE, "GBP"),
+        (r"\b(japan|japanese|tokyo)\b", re.IGNORECASE, "JPY"),
+        (r"\b(switzerland|swiss)\b", re.IGNORECASE, "CHF"),
+        (r"\b(india|indian)\b", re.IGNORECASE, "INR"),
+    ))
+
+
+def macro_currencies(text: str) -> set[str]:
+    """Currencies of the countries a macro-data headline names (empty if it names no indicator)."""
+    if not MACRO_TERMS.search(text or ""):
+        return set()
+    return {code for pattern, code in COUNTRY_CURRENCY if pattern.search(text)}
 
 PROVISIONAL_SETTINGS: dict[str, object] = {
     # Aligned 2026-10-25 with the logged H6 decisions (RESEARCH_TRACKER §6 C6-C9), so the
@@ -132,6 +162,59 @@ def publisher_time(metadata: dict[str, str] | None) -> datetime | None:
     return stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC)
 
 
+class _JsonlLog:
+    """Append-only JSON-lines file, compacted when it holds over twice the live rows.
+
+    IO errors are swallowed: persistence must never stop scoring."""
+
+    def __init__(self, path: Path | None) -> None:
+        self.path = path
+        self.lines = 0
+
+    def read(self) -> list[dict]:
+        if self.path is None or not self.path.exists():
+            return []
+        try:
+            lines = self.path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return []
+        self.lines = len(lines)
+        rows = []
+        for line in lines:
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(row, dict):
+                rows.append(row)
+        return rows
+
+    def append(self, row: dict) -> None:
+        if self.path is None:
+            return
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with self.path.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(row) + "\n")
+            self.lines += 1
+        except OSError:
+            pass
+
+    def needs_compaction(self, live_rows: int) -> bool:
+        return self.path is not None and self.lines > 2 * live_rows + 1000
+
+    def rewrite(self, rows: list[dict]) -> None:
+        if self.path is None:
+            return
+        try:
+            tmp = self.path.with_suffix(self.path.suffix + ".tmp")
+            tmp.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            tmp.replace(self.path)
+            self.lines = len(rows)
+        except OSError:
+            pass
+
+
 class CurrencyBiasTracker:
     def __init__(
         self,
@@ -143,6 +226,7 @@ class CurrencyBiasTracker:
         embedder_name: str = "hashing",
         calendar=None,
         seen_file: Path | None = None,
+        risk_file: Path | None = None,
     ) -> None:
         self._embed = embed
         self._calendar = calendar
@@ -158,56 +242,45 @@ class CurrencyBiasTracker:
         # restart that re-sends old headlines files them at their first time, not as fresh news.
         self._seen: dict[str, float] = {}
         self._this_run: dict[str, float] = {}   # keys observed since this process started
-        self._seen_file = seen_file
-        self._seen_file_lines = 0
-        self._load_seen()
+        self._seen_log = _JsonlLog(seen_file)
+        # Event-risk inputs, persisted to `risk_file` so the 7-day baseline survives restarts.
+        self._risk_log = _JsonlLog(risk_file)
+        self._load_persisted()
 
-    # ------------------------------------------------------------ dedup persistence
-    def _load_seen(self) -> None:
-        if self._seen_file is None or not self._seen_file.exists():
-            return
-        cutoff = self._clock().timestamp() - NOVELTY_LOOKBACK_HOURS * 3600
-        try:
-            lines = self._seen_file.read_text(encoding="utf-8").splitlines()
-        except OSError:
-            return
-        for line in lines:
+    # ------------------------------------------------------------ persistence
+    def _load_persisted(self) -> None:
+        now = self._clock().timestamp()
+        seen_cutoff = now - NOVELTY_LOOKBACK_HOURS * 3600
+        for row in self._seen_log.read():
             try:
-                row = json.loads(line)
                 key, t = str(row["k"]), float(row["t"])
-            except (ValueError, KeyError, TypeError):
+            except (KeyError, TypeError, ValueError):
                 continue
-            if t >= cutoff and t < self._seen.get(key, math.inf):
+            if t >= seen_cutoff and t < self._seen.get(key, math.inf):
                 self._seen[key] = t
-        self._seen_file_lines = len(lines)
-        if self._seen_file_lines > 2 * len(self._seen) + 1000:
-            self._rewrite_seen()
+        if self._seen_log.needs_compaction(len(self._seen)):
+            self._seen_log.rewrite(self._seen_rows())
+        inputs = []
+        for row in self._risk_log.read():
+            try:
+                pair, t, bps = str(row["p"]), float(row["t"]), float(row["b"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if pair in self._pair_baseline and now - RISK_BASELINE_HOURS * 3600 <= t <= now:
+                inputs.append((t, pair, bps))
+        for t, pair, bps in sorted(inputs):
+            self._pair_baseline[pair].append((t, bps))
+            if now - t <= RISK_LOOKBACK_MINUTES * 60:
+                self._pair_risk[pair].append((t, bps / 1e4, 0.0))
+        if self._risk_log.needs_compaction(len(inputs)):
+            self._risk_log.rewrite(self._risk_rows())
 
-    def _remember_seen(self, key: str, t: float) -> None:
-        """Append one key to the seen file (called under the lock). IO errors never stop scoring."""
-        if self._seen_file is None:
-            return
-        try:
-            self._seen_file.parent.mkdir(parents=True, exist_ok=True)
-            with self._seen_file.open("a", encoding="utf-8") as handle:
-                handle.write(json.dumps({"k": key, "t": round(t, 3)}) + "\n")
-            self._seen_file_lines += 1
-            if self._seen_file_lines > 2 * len(self._seen) + 1000:
-                self._rewrite_seen()
-        except OSError:
-            pass
+    def _seen_rows(self) -> list[dict]:
+        return [{"k": k, "t": round(v, 3)} for k, v in self._seen.items()]
 
-    def _rewrite_seen(self) -> None:
-        if self._seen_file is None:
-            return
-        try:
-            tmp = self._seen_file.with_suffix(self._seen_file.suffix + ".tmp")
-            tmp.write_text("".join(json.dumps({"k": k, "t": round(v, 3)}) + "\n" for k, v in self._seen.items()),
-                           encoding="utf-8")
-            tmp.replace(self._seen_file)
-            self._seen_file_lines = len(self._seen)
-        except OSError:
-            pass
+    def _risk_rows(self) -> list[dict]:
+        return [{"p": pair, "t": round(t, 3), "b": round(bps, 4)}
+                for pair, baseline in self._pair_baseline.items() for t, bps in baseline]
 
     # ------------------------------------------------------------ ingest
     def observe(self, *, headline: str, published_at: datetime | None, polarity: float, confidence: float,
@@ -238,13 +311,15 @@ class CurrencyBiasTracker:
                     t = min(t, first)           # re-sent after a restart: keep its first time
                 else:
                     self._seen[key] = t
-                    self._remember_seen(key, t)
+                    self._seen_log.append({"k": key, "t": round(t, 3)})
                 self._this_run[key] = t
                 if len(self._seen) > 20_000 or len(self._this_run) > 20_000:
                     cutoff = arrival - NOVELTY_LOOKBACK_HOURS * 3600
                     self._seen = {k: v for k, v in self._seen.items() if v >= cutoff}
                     self._this_run = {k: v for k, v in self._this_run.items() if v >= cutoff}
-                    self._rewrite_seen()
+                    self._seen_log.rewrite(self._seen_rows())
+                elif self._seen_log.needs_compaction(len(self._seen)):
+                    self._seen_log.rewrite(self._seen_rows())
         codes = [c for c in core.tag_currencies(text) if c in self._currencies]
         vector = np.asarray(_normalize(list(self._embed(text)))) if codes and text else None
         with self._lock:
@@ -265,11 +340,11 @@ class CurrencyBiasTracker:
             now = self._clock().timestamp()
             # Event-risk inputs: only fresh stories (published at most RISK_INPUT_MAX_AGE_MINUTES
             # before they reached us), and only for pairs the story is about: a pair containing a
-            # currency tagged in the headline, or one the release model scored for a matched
-            # release. The service gives every analysed headline a move size for all five pairs,
-            # so without this a story about any one currency raised every pair's risk.
+            # currency tagged in the headline or named by a macro-data headline, or one the release
+            # model scored for a matched release. The service gives every analysed headline a move
+            # size for all five pairs, so without this any story raised every pair's risk.
             if arrival - t <= RISK_INPUT_MAX_AGE_MINUTES * 60:
-                about = set(codes)
+                about = set(codes) | macro_currencies(text)
                 release_currency = str((metadata or {}).get("release_currency") or "").upper()
                 if release_currency:
                     about.add(release_currency)
@@ -281,12 +356,15 @@ class CurrencyBiasTracker:
                     magnitude = float(score.get("magnitude", 0.0))
                     self._pair_risk[pair].append((t, magnitude, float(score.get("confidence", 0.0))))
                     self._pair_baseline[pair].append((t, abs(magnitude) * 1e4))
+                    self._risk_log.append({"p": pair, "t": round(t, 3), "b": round(abs(magnitude) * 1e4, 4)})
             for risk in self._pair_risk.values():
                 while risk and risk[0][0] < now - RISK_LOOKBACK_MINUTES * 60:
                     risk.popleft()
             for baseline in self._pair_baseline.values():
                 while baseline and baseline[0][0] < now - RISK_BASELINE_HOURS * 3600:
                     baseline.popleft()
+            if self._risk_log.needs_compaction(sum(len(b) for b in self._pair_baseline.values())):
+                self._risk_log.rewrite(self._risk_rows())
             for state in self._currencies.values():
                 while state.release_times and state.release_times[0] < now - NOVELTY_LOOKBACK_HOURS * 3600:
                     state.release_times.popleft()

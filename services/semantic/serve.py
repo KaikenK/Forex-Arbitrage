@@ -435,9 +435,12 @@ def _build_currency_bias_tracker(embedder, calendar=None):
     # Headlines already seen survive restarts, so a re-sent backlog is not filed as fresh news.
     seen_file = _env_path("SEMANTIC_CURRENCY_BIAS_SEEN",
                           PROJECT_ROOT / "artifacts" / "history" / "currency_bias_seen.jsonl")
+    # The event-risk baseline (7 days of inputs) likewise survives restarts.
+    risk_file = _env_path("SEMANTIC_CURRENCY_BIAS_RISK_INPUTS",
+                          PROJECT_ROOT / "artifacts" / "history" / "currency_bias_risk_inputs.jsonl")
     return CurrencyBiasTracker(resolved.embed, horizon_file=horizon_file,
                                embedder_name="sentence_transformer" if embedder is not None else "hashing",
-                               calendar=calendar, seen_file=seen_file)
+                               calendar=calendar, seen_file=seen_file, risk_file=risk_file)
 
 
 def _default_reaction_artifact() -> Path:

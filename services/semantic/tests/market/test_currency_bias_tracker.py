@@ -192,11 +192,46 @@ def test_risk_inputs_count_only_for_pairs_the_story_is_about() -> None:
     tracker.observe(headline="Stocks rally on tech earnings", published_at=NOW, polarity=0.5, confidence=0.8,
                     pair_scores=all_pairs)                             # no currency: no pair's risk
     assert sum(len(q) for q in tracker._pair_baseline.values()) == 1
-    tracker.observe(headline="US CPI rises 0.3% in October", published_at=NOW, polarity=0.2, confidence=0.8,
+    tracker.observe(headline="Consumer prices rise 0.3% in October", published_at=NOW, polarity=0.2, confidence=0.8,
                     pair_scores={"EUR/USD": {"magnitude": 0.002, "confidence": 0.6, "basis": "release"},
                                  "USD/JPY": {"magnitude": 0.001, "confidence": 0.5, "basis": "news"}})
     assert len(tracker._pair_baseline["EUR/USD"]) == 1                 # the release model scored this pair
     assert len(tracker._pair_baseline["USD/JPY"]) == 1                 # untagged news score: not added
+
+
+def test_a_macro_headline_naming_a_country_is_about_its_currency() -> None:
+    from market.currency_bias_tracker import macro_currencies
+
+    assert core.tag_currencies("Germany November flash manufacturing PMI 55.0 vs 54.0 expected") == []
+    assert macro_currencies("Germany November flash manufacturing PMI 55.0 vs 54.0 expected") == {"EUR"}
+    assert macro_currencies("U.S. International Transactions and Investment Position, 2nd Quarter 2026") == {"USD"}
+    assert macro_currencies("UK signs £8bn deal to ensure submarines are 'warfighting ready'") == set()   # no indicator
+    assert macro_currencies("Inflation worries weigh on us all") == set()                                 # 'us', not U.S.
+    tracker = _tracker(lambda: NOW)
+    tracker.observe(headline="Germany November flash manufacturing PMI 55.0 vs 54.0 expected", published_at=NOW,
+                    polarity=0.3, confidence=0.8,
+                    pair_scores={p: {"magnitude": 0.001, "confidence": 0.5} for p in ("EUR/USD", "USD/JPY")})
+    assert {p: len(q) for p, q in tracker._pair_baseline.items() if q} == {"EUR/USD": 1}
+
+
+def test_risk_inputs_survive_a_restart(tmp_path: Path) -> None:
+    risk = tmp_path / "risk.jsonl"
+    clock = {"now": NOW}
+    embed = LocalHashingEmbedder(dimensions=64).embed
+    first = CurrencyBiasTracker(embed, clock=lambda: clock["now"], risk_file=risk)
+    for k in range(25):                                    # one EUR/USD input an hour, 5 bps
+        clock["now"] = NOW - timedelta(hours=25 - k)
+        first.observe(headline=f"Fed officials signal patience on rates {k}", published_at=clock["now"],
+                      polarity=0.0, confidence=0.5, pair_scores={"EUR/USD": {"magnitude": 0.0005, "confidence": 0.5}})
+    clock["now"] = NOW
+    before = first.snapshot()["pairs"]["EUR/USD"]["event_risk"]
+    restarted = CurrencyBiasTracker(embed, clock=lambda: clock["now"], risk_file=risk)
+    after = restarted.snapshot()["pairs"]["EUR/USD"]["event_risk"]
+    assert after["baseline_items"] == before["baseline_items"] == 25
+    assert after["baseline_move_bps"] == pytest.approx(5.0) and after["risk_ratio"] == before["risk_ratio"]
+    clock["now"] = NOW + timedelta(days=8)                 # older than the 7-day baseline: dropped on load
+    assert CurrencyBiasTracker(embed, clock=lambda: clock["now"], risk_file=risk).snapshot()[
+        "pairs"]["EUR/USD"]["event_risk"]["baseline_items"] == 0
 
 
 def test_observer_files_stories_at_the_publishers_time() -> None:
