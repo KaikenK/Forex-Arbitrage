@@ -432,9 +432,25 @@ def _build_currency_bias_tracker(embedder, calendar=None):
 
     resolved = embedder or LocalHashingEmbedder(dimensions=256)
     horizon_file = _env_path("SEMANTIC_CURRENCY_BIAS_HORIZON", PROJECT_ROOT / "artifacts" / "h6_horizon.json")
+    # Headlines already seen survive restarts, so a re-sent backlog is not filed as fresh news.
+    seen_file = _env_path("SEMANTIC_CURRENCY_BIAS_SEEN",
+                          PROJECT_ROOT / "artifacts" / "history" / "currency_bias_seen.jsonl")
     return CurrencyBiasTracker(resolved.embed, horizon_file=horizon_file,
                                embedder_name="sentence_transformer" if embedder is not None else "hashing",
-                               calendar=calendar)
+                               calendar=calendar, seen_file=seen_file)
+
+
+def _default_reaction_artifact() -> Path:
+    """The clean pooled model when it is present, else the original pooled model.
+
+    `pooled_multipair_clean` is the same pipeline trained without the 190 demo USD/INR headlines
+    (RESEARCH_TRACKER; audit 2026-11-26). Both are git-ignored artifacts, so a checkout without
+    the clean one keeps serving the original rather than failing to start.
+    """
+    clean = PROJECT_ROOT / "artifacts" / "pooled_multipair_clean" / "reaction_model_artifact.json"
+    if clean.exists():
+        return clean
+    return PROJECT_ROOT / "artifacts" / "pooled_multipair" / "reaction_model_artifact.json"
 
 
 def _build_live_sentiment_scorer(use_finbert: bool):
@@ -473,9 +489,9 @@ def main():
         type=Path,
         default=_env_path(
             "SEMANTIC_REACTION_ARTIFACT",
-            # Pooled multi-pair model (scripts/train_pooled_reaction_model.py). The earlier
-            # USD/INR-only artifact stays at artifacts/usdinr_targeted_expanded/.
-            PROJECT_ROOT / "artifacts" / "pooled_multipair" / "reaction_model_artifact.json",
+            # Pooled multi-pair model (scripts/train_pooled_reaction_model.py), clean variant when
+            # present. The earlier USD/INR-only artifact stays at artifacts/usdinr_targeted_expanded/.
+            _default_reaction_artifact(),
         ),
     )
     parser.add_argument(
