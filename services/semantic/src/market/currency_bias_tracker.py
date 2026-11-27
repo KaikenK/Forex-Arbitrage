@@ -51,8 +51,13 @@ NOVELTY_TOP_K = 5
 NOVELTY_MIN_CONTEXT = 3
 MAX_HISTORY_VALUES = 5000
 RISK_LOOKBACK_MINUTES = 60.0
-RISK_BASELINE_HOURS = 24.0              # the pair's "normal" expected move: median over 24 h
+RISK_BASELINE_HOURS = 24.0              # the pair's "normal" expected move: mean over 24 h
 RISK_BASELINE_MIN_ITEMS = 20            # fewer scored items -> baseline warming up, no ratio
+# A story published this long before it reached us is old news: it still enters the news
+# component at its publisher time, but not the event-risk inputs (restart and backlog bursts
+# of hours-old RSS items used to read as a burst of fresh news).
+RISK_INPUT_MAX_AGE_MINUTES = 120.0
+RATIO_METHOD = "mean expected move per relevant headline: last 60 min / last 24 h"
 LIVE_PAIRS: tuple[str, ...] = ("EUR/USD", "GBP/USD", "USD/JPY", "USD/CHF", "USD/INR")
 
 PROVISIONAL_SETTINGS: dict[str, object] = {
@@ -115,6 +120,18 @@ def headline_key(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", text.casefold()).strip()
 
 
+def publisher_time(metadata: dict[str, str] | None) -> datetime | None:
+    """The feed's own publication time from article metadata (ISO 8601), or None."""
+    raw = (metadata or {}).get("publisher_time")
+    if not raw:
+        return None
+    try:
+        stamp = datetime.fromisoformat(str(raw).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC)
+
+
 class CurrencyBiasTracker:
     def __init__(
         self,
@@ -125,6 +142,7 @@ class CurrencyBiasTracker:
         settings: dict[str, object] | None = None,
         embedder_name: str = "hashing",
         calendar=None,
+        seen_file: Path | None = None,
     ) -> None:
         self._embed = embed
         self._calendar = calendar
@@ -136,27 +154,97 @@ class CurrencyBiasTracker:
         self._currencies = {c: _CurrencyState() for c in core.CURRENCIES}
         self._pair_risk: dict[str, deque] = {p: deque() for p in LIVE_PAIRS}
         self._pair_baseline: dict[str, deque] = {p: deque() for p in LIVE_PAIRS}
-        self._seen: dict[str, float] = {}       # headline key -> time first observed
+        # headline key -> earliest time we know for the story. Persisted to `seen_file`, so a
+        # restart that re-sends old headlines files them at their first time, not as fresh news.
+        self._seen: dict[str, float] = {}
+        self._this_run: dict[str, float] = {}   # keys observed since this process started
+        self._seen_file = seen_file
+        self._seen_file_lines = 0
+        self._load_seen()
+
+    # ------------------------------------------------------------ dedup persistence
+    def _load_seen(self) -> None:
+        if self._seen_file is None or not self._seen_file.exists():
+            return
+        cutoff = self._clock().timestamp() - NOVELTY_LOOKBACK_HOURS * 3600
+        try:
+            lines = self._seen_file.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return
+        for line in lines:
+            try:
+                row = json.loads(line)
+                key, t = str(row["k"]), float(row["t"])
+            except (ValueError, KeyError, TypeError):
+                continue
+            if t >= cutoff and t < self._seen.get(key, math.inf):
+                self._seen[key] = t
+        self._seen_file_lines = len(lines)
+        if self._seen_file_lines > 2 * len(self._seen) + 1000:
+            self._rewrite_seen()
+
+    def _remember_seen(self, key: str, t: float) -> None:
+        """Append one key to the seen file (called under the lock). IO errors never stop scoring."""
+        if self._seen_file is None:
+            return
+        try:
+            self._seen_file.parent.mkdir(parents=True, exist_ok=True)
+            with self._seen_file.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps({"k": key, "t": round(t, 3)}) + "\n")
+            self._seen_file_lines += 1
+            if self._seen_file_lines > 2 * len(self._seen) + 1000:
+                self._rewrite_seen()
+        except OSError:
+            pass
+
+    def _rewrite_seen(self) -> None:
+        if self._seen_file is None:
+            return
+        try:
+            tmp = self._seen_file.with_suffix(self._seen_file.suffix + ".tmp")
+            tmp.write_text("".join(json.dumps({"k": k, "t": round(v, 3)}) + "\n" for k, v in self._seen.items()),
+                           encoding="utf-8")
+            tmp.replace(self._seen_file)
+            self._seen_file_lines = len(self._seen)
+        except OSError:
+            pass
 
     # ------------------------------------------------------------ ingest
     def observe(self, *, headline: str, published_at: datetime | None, polarity: float, confidence: float,
                 pair_scores: dict[str, dict[str, float]] | None = None,
                 metadata: dict[str, str] | None = None) -> None:
+        """File one analysed headline.
+
+        `published_at` should be the publisher's own time (the observer hook passes the feed's
+        `publisher_time` when there is one). Arrival is the tracker's clock at the call.
+        """
+        arrival = self._clock().timestamp()
         stamp = (published_at or self._clock())
         stamp = stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC)
         t = stamp.timestamp()
+        t = min(t, arrival)                     # a publisher clock ahead of ours: file it as now
         text = str(headline or "")
         key = headline_key(text)
         with self._lock:
             # A headline seen within the novelty lookback is not a new story: a resent backlog
             # used to add every copy as news (with near-zero novelty) and as event-risk input.
-            if key and t - self._seen.get(key, -math.inf) <= NOVELTY_LOOKBACK_HOURS * 3600:
-                return
             if key:
-                self._seen[key] = t
-                if len(self._seen) > 20_000:
-                    cutoff = t - NOVELTY_LOOKBACK_HOURS * 3600
+                first = self._seen.get(key)
+                if first is not None and abs(t - first) > NOVELTY_LOOKBACK_HOURS * 3600:
+                    first = None                # old enough to be a new story
+                if first is not None:
+                    if key in self._this_run:
+                        return
+                    t = min(t, first)           # re-sent after a restart: keep its first time
+                else:
+                    self._seen[key] = t
+                    self._remember_seen(key, t)
+                self._this_run[key] = t
+                if len(self._seen) > 20_000 or len(self._this_run) > 20_000:
+                    cutoff = arrival - NOVELTY_LOOKBACK_HOURS * 3600
                     self._seen = {k: v for k, v in self._seen.items() if v >= cutoff}
+                    self._this_run = {k: v for k, v in self._this_run.items() if v >= cutoff}
+                    self._rewrite_seen()
         codes = [c for c in core.tag_currencies(text) if c in self._currencies]
         vector = np.asarray(_normalize(list(self._embed(text)))) if codes and text else None
         with self._lock:
@@ -175,8 +263,21 @@ class CurrencyBiasTracker:
                 self._resort(state)
             self._observe_release(metadata or {}, t)
             now = self._clock().timestamp()
-            for pair, score in (pair_scores or {}).items():
-                if pair in self._pair_risk:
+            # Event-risk inputs: only fresh stories (published at most RISK_INPUT_MAX_AGE_MINUTES
+            # before they reached us), and only for pairs the story is about: a pair containing a
+            # currency tagged in the headline, or one the release model scored for a matched
+            # release. The service gives every analysed headline a move size for all five pairs,
+            # so without this a story about any one currency raised every pair's risk.
+            if arrival - t <= RISK_INPUT_MAX_AGE_MINUTES * 60:
+                about = set(codes)
+                release_currency = str((metadata or {}).get("release_currency") or "").upper()
+                if release_currency:
+                    about.add(release_currency)
+                for pair, score in (pair_scores or {}).items():
+                    if pair not in self._pair_risk:
+                        continue
+                    if not (about & set(pair.split("/"))) and str(score.get("basis") or "") != "release":
+                        continue
                     magnitude = float(score.get("magnitude", 0.0))
                     self._pair_risk[pair].append((t, magnitude, float(score.get("confidence", 0.0))))
                     self._pair_baseline[pair].append((t, abs(magnitude) * 1e4))
@@ -305,7 +406,10 @@ class CurrencyBiasTracker:
 
         def observer(article, analysis) -> None:
             polarity, confidence = last.pop(analysis.event_id, (analysis.sentiment_score, analysis.confidence))
-            self.observe(headline=article.headline or article.article_text, published_at=article.published_at,
+            # The backend sends its receipt time as `published_at` (the release matcher and the
+            # stale-article flag expect that); the publisher's own time travels in metadata.
+            published = publisher_time(article.metadata) or article.published_at
+            self.observe(headline=article.headline or article.article_text, published_at=published,
                          polarity=polarity, confidence=confidence, pair_scores=analysis.pair_scores,
                          metadata=article.metadata)
 
@@ -319,19 +423,26 @@ class CurrencyBiasTracker:
         confidence = ((weights[0] * b["confidence"] + weights[1] * q["confidence"]) / sum(weights)
                       if sum(weights) > 0 else 0.0)
         recent = [(t, m, c) for t, m, c in self._pair_risk[pair] if as_of - t <= RISK_LOOKBACK_MINUTES * 60]
+        # Shown to people: the largest still-decaying expected move of the last hour.
         expected_bps = max((abs(m) * 1e4 * core.decay((as_of - t) / 3600.0) for t, m, _ in recent), default=0.0)
-        normal = sorted(bps for t, bps in self._pair_baseline[pair] if as_of - t <= RISK_BASELINE_HOURS * 3600)
-        baseline = None
-        if len(normal) >= RISK_BASELINE_MIN_ITEMS:
-            mid = len(normal) // 2
-            baseline = normal[mid] if len(normal) % 2 else (normal[mid - 1] + normal[mid]) / 2.0
-        ratio = round(expected_bps / baseline, 4) if baseline else None
+        # The ratio compares like with like: the mean move per relevant headline in the last hour
+        # against the same mean over 24 h. It used to divide the hour's LARGEST move by the 24 h
+        # MEDIAN, which sits well above 1 whenever an hour holds several headlines, so the penalty
+        # was on for most opportunities and ranked them almost exactly as without it.
+        recent_bps = [abs(m) * 1e4 for _, m, _ in recent]
+        normal = [bps for t, bps in self._pair_baseline[pair] if as_of - t <= RISK_BASELINE_HOURS * 3600]
+        baseline = sum(normal) / len(normal) if len(normal) >= RISK_BASELINE_MIN_ITEMS else None
+        recent_mean = sum(recent_bps) / len(recent_bps) if recent_bps else 0.0
+        ratio = round(recent_mean / baseline, 4) if baseline else None
         event_risk: dict[str, object] = {"expected_move_bps": round(expected_bps, 3),
+                                         "recent_mean_move_bps": round(recent_mean, 3),
                                          "baseline_move_bps": None if baseline is None else round(baseline, 3),
                                          "baseline_items": len(normal), "risk_ratio": ratio,
+                                         "ratio_method": RATIO_METHOD,
                                          "recent_scored_items": len(recent),
-                                         "lookback_minutes": RISK_LOOKBACK_MINUTES, "release_proximity": None,
-                                         "calendar": "unavailable"}
+                                         "lookback_minutes": RISK_LOOKBACK_MINUTES,
+                                         "max_input_age_minutes": RISK_INPUT_MAX_AGE_MINUTES,
+                                         "release_proximity": None, "calendar": "unavailable"}
         if self._calendar is not None:
             proximity = self._calendar.proximity((base, quote))
             # Non-null only inside the risk window; the backend adds its release penalty

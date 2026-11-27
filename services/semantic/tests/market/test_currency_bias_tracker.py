@@ -132,17 +132,115 @@ def test_event_risk_uses_recent_reaction_magnitudes() -> None:
     assert risk["risk_ratio"] is None and risk["baseline_move_bps"] is None, "baseline warming up"
 
 
-def test_event_risk_ratio_is_relative_to_the_pairs_24h_median() -> None:
-    tracker = _tracker(lambda: NOW)
-    for minutes in range(23 * 60, 3 * 60, -60):          # 20 ordinary items, 5 bps, older than 1 h
-        tracker.observe(headline=f"Routine market update {minutes}", published_at=NOW - timedelta(minutes=minutes),
-                        polarity=0.0, confidence=0.5, pair_scores={"EUR/USD": {"magnitude": 0.0005, "confidence": 0.5}})
+def _feed_hourly(tracker, clock, hours, *, magnitude=0.0005, headline="Fed officials signal patience on rates"):
+    """One fresh USD headline an hour, each arriving as it is published (the clock moves with it)."""
+    for k in range(hours):
+        clock["now"] = NOW - timedelta(hours=hours - k)
+        tracker.observe(headline=f"{headline} {k}", published_at=clock["now"], polarity=0.0, confidence=0.5,
+                        pair_scores={"EUR/USD": {"magnitude": magnitude, "confidence": 0.5}})
+    clock["now"] = NOW
+
+
+def test_event_risk_ratio_compares_like_with_like() -> None:
+    clock = {"now": NOW}
+    tracker = _tracker(lambda: clock["now"])
+    _feed_hourly(tracker, clock, 20)                       # 20 ordinary items, 5 bps each
     tracker.observe(headline="Dollar jumps after CPI surprise", published_at=NOW,
                     polarity=0.5, confidence=0.8, pair_scores={"EUR/USD": {"magnitude": 0.0015, "confidence": 0.7}})
     risk = tracker.snapshot()["pairs"]["EUR/USD"]["event_risk"]
     assert risk["baseline_items"] == 21
-    assert risk["baseline_move_bps"] == pytest.approx(5.0)
-    assert risk["risk_ratio"] == pytest.approx(15.0 / 5.0, abs=1e-3)
+    assert risk["baseline_move_bps"] == pytest.approx((20 * 5.0 + 15.0) / 21, abs=1e-3)   # 24 h mean
+    assert risk["recent_mean_move_bps"] == pytest.approx(10.0)       # the CPI item and the one exactly 60 min old
+    assert risk["risk_ratio"] == pytest.approx(10.0 / ((20 * 5.0 + 15.0) / 21), abs=1e-3)
+    assert risk["expected_move_bps"] == pytest.approx(15.0)                          # largest move, just published
+
+
+def test_an_ordinary_busy_hour_is_not_above_normal() -> None:
+    """The old max/median ratio read several ordinary headlines in one hour as a busy-news spike."""
+    clock = {"now": NOW}
+    tracker = _tracker(lambda: clock["now"])
+    _feed_hourly(tracker, clock, 20)
+    for k, size in enumerate((0.0003, 0.0005, 0.0007, 0.0005)):     # four ordinary stories in the last hour
+        clock["now"] = NOW - timedelta(minutes=40 - 10 * k)
+        tracker.observe(headline=f"Dollar steady as traders await data {k}", published_at=clock["now"],
+                        polarity=0.0, confidence=0.5, pair_scores={"EUR/USD": {"magnitude": size, "confidence": 0.5}})
+    clock["now"] = NOW
+    risk = tracker.snapshot()["pairs"]["EUR/USD"]["event_risk"]
+    assert risk["risk_ratio"] == pytest.approx(1.0, abs=1e-3)
+
+
+def test_old_news_is_not_an_event_risk_input() -> None:
+    """A story published hours before it reached us enters the news component at its own time,
+    but not the event-risk inputs (restart bursts of hours-old RSS items)."""
+    clock = {"now": NOW}
+    tracker = _tracker(lambda: clock["now"], novelty_missing="as_novel")
+    tracker.observe(headline="Yen slides as BoJ holds rates", published_at=NOW - timedelta(hours=3),
+                    polarity=-0.5, confidence=0.8, pair_scores={"USD/JPY": {"magnitude": 0.002, "confidence": 0.7}})
+    assert len(tracker._pair_baseline["USD/JPY"]) == 0 and len(tracker._pair_risk["USD/JPY"]) == 0
+    assert list(tracker._currencies["JPY"].times) == [(NOW - timedelta(hours=3)).timestamp()]
+    tracker.observe(headline="Yen jumps as BoJ surprises markets", published_at=NOW - timedelta(minutes=90),
+                    polarity=0.5, confidence=0.8, pair_scores={"USD/JPY": {"magnitude": 0.002, "confidence": 0.7}})
+    assert len(tracker._pair_baseline["USD/JPY"]) == 1                 # within the two-hour limit
+
+
+def test_risk_inputs_count_only_for_pairs_the_story_is_about() -> None:
+    tracker = _tracker(lambda: NOW)
+    all_pairs = {p: {"magnitude": 0.001, "confidence": 0.5} for p in ("EUR/USD", "GBP/USD", "USD/JPY", "USD/CHF")}
+    tracker.observe(headline="Yen slides as BoJ holds rates", published_at=NOW, polarity=-0.5, confidence=0.8,
+                    pair_scores=all_pairs)
+    assert {p: len(q) for p, q in tracker._pair_baseline.items() if q} == {"USD/JPY": 1}
+    tracker.observe(headline="Stocks rally on tech earnings", published_at=NOW, polarity=0.5, confidence=0.8,
+                    pair_scores=all_pairs)                             # no currency: no pair's risk
+    assert sum(len(q) for q in tracker._pair_baseline.values()) == 1
+    tracker.observe(headline="US CPI rises 0.3% in October", published_at=NOW, polarity=0.2, confidence=0.8,
+                    pair_scores={"EUR/USD": {"magnitude": 0.002, "confidence": 0.6, "basis": "release"},
+                                 "USD/JPY": {"magnitude": 0.001, "confidence": 0.5, "basis": "news"}})
+    assert len(tracker._pair_baseline["EUR/USD"]) == 1                 # the release model scored this pair
+    assert len(tracker._pair_baseline["USD/JPY"]) == 1                 # untagged news score: not added
+
+
+def test_observer_files_stories_at_the_publishers_time() -> None:
+    from types import SimpleNamespace
+
+    clock = {"now": NOW}
+    tracker = _tracker(lambda: clock["now"], novelty_missing="as_novel")
+    _, observer = tracker.hooks()
+    published = NOW - timedelta(minutes=50)
+    article = SimpleNamespace(headline="Yen jumps as BoJ surprises markets", article_text="", published_at=NOW,
+                              metadata={"publisher_time": published.isoformat()})
+    analysis = SimpleNamespace(event_id="e1", sentiment_score=0.5, confidence=0.8,
+                               pair_scores={"USD/JPY": {"magnitude": 0.001, "confidence": 0.5}})
+    observer(article, analysis)
+    assert list(tracker._currencies["JPY"].times) == [published.timestamp()]
+    assert tracker._pair_risk["USD/JPY"][0][0] == published.timestamp()
+
+
+def test_a_publisher_clock_ahead_of_ours_is_filed_as_now() -> None:
+    tracker = _tracker(lambda: NOW, novelty_missing="as_novel")
+    tracker.observe(headline="Yen jumps as BoJ surprises markets", published_at=NOW + timedelta(hours=5),
+                    polarity=0.5, confidence=0.8)
+    assert list(tracker._currencies["JPY"].times) == [NOW.timestamp()]
+
+
+def test_seen_headlines_survive_a_restart(tmp_path: Path) -> None:
+    """After a restart, a re-sent backlog keeps the time it was first seen instead of reading as fresh news."""
+    seen = tmp_path / "seen.jsonl"
+    clock = {"now": NOW - timedelta(hours=4)}
+    embed = LocalHashingEmbedder(dimensions=64).embed
+    first = CurrencyBiasTracker(embed, clock=lambda: clock["now"], seen_file=seen)
+    first.observe(headline="Yen slides as BoJ holds rates", published_at=None, polarity=-0.5, confidence=0.8,
+                  pair_scores={"USD/JPY": {"magnitude": 0.002, "confidence": 0.7}})
+    assert len(first._pair_baseline["USD/JPY"]) == 1                   # fresh when first seen
+    clock["now"] = NOW
+    restarted = CurrencyBiasTracker(embed, clock=lambda: clock["now"], seen_file=seen)
+    restarted.observe(headline="Yen slides as BoJ holds rates", published_at=None, polarity=-0.5, confidence=0.8,
+                      pair_scores={"USD/JPY": {"magnitude": 0.002, "confidence": 0.7}})
+    assert list(restarted._currencies["JPY"].times) == [(NOW - timedelta(hours=4)).timestamp()]
+    assert len(restarted._pair_baseline["USD/JPY"]) == 0               # four hours old: not a risk input
+    restarted.observe(headline="Yen slides as BoJ holds rates", published_at=None, polarity=-0.5, confidence=0.8)
+    assert len(restarted._currencies["JPY"].times) == 1                # a second copy in one run is dropped
+    seen.write_text("not json\n" + seen.read_text(encoding="utf-8"), encoding="utf-8")
+    assert len(CurrencyBiasTracker(embed, clock=lambda: NOW, seen_file=seen)._seen) == 1   # bad lines skipped
 
 
 @pytest.mark.asyncio

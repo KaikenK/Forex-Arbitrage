@@ -7,9 +7,11 @@ apart from direction, because a currency can carry a strong directional bias whi
 market is too jumpy to execute in:
 
   risk channel       expected volatility around news for the pair, RELATIVE to that pair's
-                     normal level: risk_ratio = recent expected move / median expected move
-                     of the pair's own scored news over the last 24 h (the service computes
-                     both). An absolute threshold saturated on ordinary news (2026-10-25
+                     normal level: risk_ratio = mean expected move per relevant, fresh
+                     headline in the last 60 min / the same mean over the last 24 h (the
+                     service computes both; before 2026-11-27 it was the hour's largest move
+                     over the 24 h median, which sat above 1 on ordinary news). An absolute
+                     threshold saturated on ordinary news (2026-10-25
                      end-to-end test: 47 bps against a 17 bps cap point), so it ranked nothing.
                      Plus a high-impact release scheduled within minutes or just out (the
                      service's live calendar sets release_proximity only inside its window:
