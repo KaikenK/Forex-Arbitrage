@@ -57,7 +57,8 @@ export interface NewsItem {
 export interface NewsResp { items: NewsItem[]; counts: { last_5_min: number; last_30_min: number; pulse_5min_2h: number[] }; pairs: Record<string, { ratio: number | null; level: NewsLevel }> }
 export interface CalRelease { utc: string; currency: string; event: string; impact: string; forecast: string | null; previous: string | null; minutes_from_now: number | null }
 export interface CalendarResp { available: boolean; releases: CalRelease[]; stale?: boolean; detail?: string }
-export interface BarsResp { symbol: string; pair: string; venue: string | null; bars: [number, number, number, number, number, number][] }
+export type BarRow = [number, number, number, number, number, number];
+export interface BarsResp { symbol: string; pair: string; venue: string | null; bars: BarRow[]; by_venue?: Record<string, BarRow[]> }
 
 export interface FetchResult<T> { data: T; ms: number; serverMs: number | null }
 

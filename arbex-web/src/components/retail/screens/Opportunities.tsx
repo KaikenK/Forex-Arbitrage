@@ -1,8 +1,9 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useRetail } from '@/lib/retail/store';
-import { symOf, type OppRow } from '@/lib/retail/api';
+import { getJson, symOf, type OppRow } from '@/lib/retail/api';
+import type { Quote } from '@/lib/retail/store';
 import { HourlyBars, OppTimeline, VenueGap } from '../charts';
 import { Chip, GLOSS, Term, fmtPrice, hhmm, pct } from '../ui';
 import { PriceStatusChip, useNow } from './Market';
@@ -115,8 +116,21 @@ export function OpportunitiesScreen() {
     return [...m.values()].sort((a, b) => a.hour.localeCompare(b.hour)).slice(-12);
   }, [hourly, rows]);
 
-  const sellQ = sel && quotes ? quotes[sel.sell_venue] || [] : [];
-  const buyQ = sel && quotes ? quotes[sel.buy_venue] || [] : [];
+  // the browser keeps ten minutes of prices; for an older gap, ask the backend (it keeps a day of quotes)
+  const selId = sel?.id, selTs = sel?.ts_ms, selPair = sel?.pair;
+  const [older, setOlder] = useState<{ id: string; by: Record<string, Quote[]> } | null>(null);
+  const isOld = selTs != null && now > 0 && now - selTs > 9 * 60_000;
+  useEffect(() => {
+    if (!selId || !selTs || !selPair || !isOld) return;
+    let live = true;
+    getJson<{ series: { venue: string; points: Quote[] }[] }>(`/ui/quotes/${symOf(selPair)}?from_ms=${selTs - 15_000}&to_ms=${selTs + 10_000}`)
+      .then((r) => { if (live) setOlder({ id: selId, by: Object.fromEntries(r.data.series.map((x) => [x.venue, x.points])) }); })
+      .catch(() => { /* display only */ });
+    return () => { live = false; };
+  }, [selId, selTs, selPair, isOld]);
+  const source = sel && isOld ? (older?.id === sel.id ? older.by : undefined) : quotes;
+  const sellQ = sel && source ? source[sel.sell_venue] || [] : [];
+  const buyQ = sel && source ? source[sel.buy_venue] || [] : [];
   const latest = rows.slice(-8).reverse();
 
   return (

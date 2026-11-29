@@ -291,15 +291,23 @@ export const MomentChart = memo(function MomentChart({ bars, markMs, markLabel, 
 });
 
 /** Pair price from one-minute bars, headline markers on the line, headline counts underneath. */
-export const PairChart = memo(function PairChart({ bars, headlines, releases }: {
+export const PairChart = memo(function PairChart({ bars, headlines, releases, byVenue, pair }: {
   bars: [number, number, number, number, number, number][]; headlines: { atMs: number; tone: string; title: string }[]; releases: { atMs: number; label: string }[];
+  byVenue?: Record<string, [number, number, number, number, number, number][]>; pair?: string;
 }) {
   const W = 760, H = 220, VB = 70, L = 62;
   const [hx, hover] = useHoverX(W);
   if (bars.length < 3) return <div className="spark-empty" style={{ height: H + VB }}>Arbex is building today’s price history for this pair (one point per minute from when it started).</div>;
-  const s0 = bars[0][0], s1 = bars[bars.length - 1][0] + 60_000;
-  const lo = Math.min(...bars.map((b) => b[3])), hi = Math.max(...bars.map((b) => b[2])), span = hi - lo || 1e-6;
+  // every venue's line (the arbitrage gap is the distance between them); the scale covers them all
+  const venues = Object.entries(byVenue || {}).filter(([, b]) => b.length >= 2);
+  const lines = venues.length ? venues : [['price', bars] as [string, typeof bars]];
+  const all = lines.flatMap(([, b]) => b);
+  const s0 = Math.min(...lines.map(([, b]) => b[0][0])), s1 = Math.max(...lines.map(([, b]) => b[b.length - 1][0])) + 60_000;
+  const lo = Math.min(...all.map((b) => b[3])), hi = Math.max(...all.map((b) => b[2])), span = hi - lo || 1e-6;
   const x = (t: number) => L + (t - s0) / (s1 - s0) * (W - L), y = (v: number) => H - 12 - (v - lo) / span * (H - 30);
+  const venueColour = (v: string) => (v === 'kraken' ? 'var(--kraken)' : v === 'truefx' ? 'var(--truefx)' : 'var(--accent)');
+  const pipSize = (pair || '').includes('JPY') ? 0.01 : 0.0001;
+  const closeOf = (b: typeof bars, t: number) => { let c: number | null = null; for (const r of b) { if (r[0] <= t) c = r[4]; else break; } return c; };
   const closeAt = (t: number) => { let c = bars[0][4]; for (const b of bars) { if (b[0] <= t) c = b[4]; else break; } return c; };
   const nb = 48, bucket = (s1 - s0) / nb, counts = new Array(nb).fill(0), bw = (W - L) / nb;
   for (const hl of headlines) { const i = Math.floor((hl.atMs - s0) / bucket); if (i >= 0 && i < nb) counts[i]++; }
@@ -315,13 +323,22 @@ export const PairChart = memo(function PairChart({ bars, headlines, releases }: 
       {counts.map((c, k) => (c >= avg * 2 && c >= 2 ? <rect key={`b${k}`} x={L + k * bw} y={0} width={bw} height={H + VB + 10} fill="var(--busy-soft)" opacity={0.8} /> : null))}
       {yTicks.map((v) => <g key={v}><line x1={L} x2={W} y1={y(v)} y2={y(v)} stroke="var(--grid)" /><text x={L - 6} y={y(v) + 4} fontSize={11} fill="var(--text-3)" textAnchor="end">{v.toFixed(dp)}</text></g>)}
       {releases.filter((r) => r.atMs >= s0 && r.atMs <= s1).map((r, k) => <g key={`r${k}`}><line x1={x(r.atMs)} x2={x(r.atMs)} y1={0} y2={H + VB + 10} stroke="var(--release)" strokeWidth={2} strokeDasharray="5 4" /><text x={x(r.atMs) + 6} y={14} fontSize={11} fontFamily="Inter" fontWeight={600} fill="var(--release)">{r.label}</text></g>)}
-      <polyline points={bars.map((b) => `${x(b[0] + 30_000).toFixed(1)},${y(b[4]).toFixed(1)}`).join(' ')} fill="none" stroke="var(--accent)" strokeWidth={2.2} strokeLinejoin="round" />
+      {lines.map(([v, b]) => <polyline key={v} points={b.map((r) => `${x(r[0] + 30_000).toFixed(1)},${y(r[4]).toFixed(1)}`).join(' ')} fill="none" stroke={venueColour(v)} strokeWidth={2.2} strokeLinejoin="round" opacity={lines.length > 1 ? 0.9 : 1} />)}
       {headlines.filter((hl) => hl.atMs >= s0 && hl.atMs <= s1).slice(0, 60).map((hl, k) => <circle key={`h${k}`} cx={x(hl.atMs)} cy={y(closeAt(hl.atMs))} r={5.5} fill="var(--bg-surface)" stroke={toneVar(hl.tone)} strokeWidth={2.5}><title>{hl.title}</title></circle>)}
       {counts.map((c, k) => { const hh = VB * c / maxC, t = c >= avg * 2 && c >= 2 ? 'vbusy' : c > avg ? 'busy' : 'calm'; return <rect key={`v${k}`} x={L + k * bw + 2} y={H + 10 + VB - hh} width={bw - 4} height={hh} rx={2} fill={toneVar(t)} fillOpacity={t === 'calm' ? 0.5 : 0.8} />; })}
       {timeTicks(s0, s1).map((t) => <text key={t} x={x(t)} y={H + VB + 28} fontSize={11} fill="var(--text-3)" textAnchor="middle">{hhmm(t)}</text>)}
       <text x={L} y={H + 24} fontSize={11} fontFamily="Inter" fill="var(--text-3)">Headlines about this pair</text>
       {hb && <CrossReadout x={xs[i]} y={y(hb[4])} top={0} bot={H} left={L} right={W} W={W} lines={[
-        ['', hhmm(hb[0])], ['Price', hb[4].toFixed(dp)],
+        ['', hhmm(hb[0])],
+        ...(lines.length > 1
+          ? (() => {
+            const vals = lines.map(([v, b]) => [v, closeOf(b, hb[0])] as [string, number | null]);
+            const rowsOut: [string, string, string?][] = vals.map(([v, c]) => [v === 'truefx' ? 'TrueFX' : v.charAt(0).toUpperCase() + v.slice(1), c != null ? c.toFixed(dp) : 'no price']);
+            const [a, b2] = vals;
+            if (a[1] != null && b2[1] != null) rowsOut.push(['Difference', `${((b2[1] - a[1]) / pipSize).toFixed(1)} pips`]);
+            return rowsOut;
+          })()
+          : [['Price', hb[4].toFixed(dp)] as [string, string]]),
         ...(near.length ? [['News', near[0].title.replace(/^\d\d:\d\d /, '').slice(0, 42) + (near[0].title.length > 48 ? '…' : '')] as [string, string]] : [])]} />}
     </svg>
   );

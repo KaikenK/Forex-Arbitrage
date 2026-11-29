@@ -6,7 +6,7 @@ import { useRetail, liveMid } from '@/lib/retail/store';
 import { API_BASE, decimals, symOf } from '@/lib/retail/api';
 import { useInterest } from '@/lib/retail/live';
 import { PairChart, ReactionSpeed } from '../charts';
-import { Chip, GLOSS, Icon, Term, ago, hhmm, levelName, levelRank, levelTone, minutesText } from '../ui';
+import { Chip, GLOSS, Icon, Term, ago, fxClosed, hhmm, levelName, levelRank, levelTone, minutesText } from '../ui';
 import { impactLabel } from './shared';
 import { bpsText, useReaction } from './Reaction';
 import { pairForCurrency } from '@/lib/retail/reaction';
@@ -46,9 +46,10 @@ export function PairsScreen() {
         <div className="card stat"><div className="lbl">Next big release</div><div className="val" style={{ fontSize: 18, margin: '6px 0' }}>{next ? `${next.currency} ${next.event}` : '—'}</div><div className="cap">{next ? `in ${minutesText((Date.parse(next.utc) - now) / 60000)}` : 'none this week for these currencies'}</div></div>
       </div>
       <div className="grid split">
-        <div className="card"><div className="card-head"><div><h3>Price and news, today</h3><p className="lead">Circles mark headlines about {pair} (colour = expected move size). Shaded periods had unusually many headlines; the bars underneath count them.</p></div><Chip>{bars?.bars.length ? `${hhmm(bars.bars[0][0])} – now` : 'building'}</Chip></div>
-          <PairChart bars={bars?.bars || []} headlines={headlines} releases={marks} />
-          <div className="legend"><span><i className="line" style={{ background: 'var(--accent)' }} />{pair} price ({bars?.venue === 'truefx' ? 'TrueFX' : bars?.venue || 'venue'})</span><span><i className="round" style={{ border: '2px solid var(--busy)', background: 'transparent' }} />Headline</span><span><i style={{ background: 'var(--busy-soft)' }} />More headlines than usual</span><span><i className="line" style={{ background: 'var(--release)' }} />Release</span></div></div>
+        <div className="card"><div className="card-head"><div><h3>Price and news, today</h3><p className="lead">Both venues’ prices: they always sit a few pips apart, and Arbex flags a gap when they move further apart than usual. Circles mark headlines about {pair}; shaded periods had unusually many headlines.{fxClosed(now).closed ? ' The main currency market is closed: Kraken keeps trading at weekends in thin volume, so its line can jump.' : ''}</p></div><Chip>{bars?.bars.length ? `${hhmm(bars.bars[0][0])} – now` : 'building'}</Chip></div>
+          <PairChart bars={bars?.bars || []} byVenue={bars?.by_venue} pair={pair} headlines={headlines} releases={marks} />
+          <div className="legend">{(['kraken', 'truefx'] as const).map((v) => { const b = bars?.by_venue?.[v] || []; const last = b.length ? b[b.length - 1][0] : null; const stale = !last || now - last > 10 * 60_000; return (
+            <span key={v}><i className="line" style={{ background: `var(--${v})` }} />{v === 'truefx' ? 'TrueFX' : 'Kraken'}{stale ? (v === 'truefx' && fxClosed(now).closed ? ': no prices (FX market closed)' : last ? `: no prices since ${hhmm(last)}` : ': no prices yet') : ''}</span>); })}<span><i className="round" style={{ border: '2px solid var(--busy)', background: 'transparent' }} />Headline</span><span><i style={{ background: 'var(--busy-soft)' }} />More headlines than usual</span><span><i className="line" style={{ background: 'var(--release)' }} />Release</span></div></div>
         <div className="stack">
           <div className="card"><h3>Right now</h3><p className="lead" style={{ marginBottom: 12 }}>{p ? pairSentence(p) : 'Loading…'}</p>
             <div className="row"><span className="small" style={{ color: 'var(--text-2)', fontWeight: 500 }}>News activity</span><span className="grow" /><Chip tone={levelTone(p?.news.level)}>{p?.news.ratio != null ? `${levelName(p.news.level)} · ${p.news.ratio.toFixed(1)}×` : 'Learning'}</Chip></div>
