@@ -20,7 +20,11 @@ function Waterfall({ r }: { r: OppRow }) {
   const fin = Math.round(r.confidence * 100);
   const steps: [string, string, number, number, string, string][] = [
     ['Price-gap score', 'How big and clean the gap is', 0, raw, 'accent', String(raw)],
-    ['News is busy', r.risk_reason ? `${r.risk_reason}${r.applied ? '' : ' (recorded, not applied)'}` : 'News was calm: nothing taken off', raw - risk, risk, 'busy', risk ? `−${risk}` : '0'],
+    ['News risk', risk
+      ? `${r.risk_reason}${r.applied ? '' : ' (recorded, not applied)'}`
+      : r.news_state === 'unavailable' ? 'The news service was not answering: nothing taken off'
+        : r.news_state === 'learning' ? 'Arbex was still learning normal news for this pair: nothing taken off'
+          : 'News was calm: nothing taken off', raw - risk, risk, 'busy', risk ? `−${risk}` : '0'],
     ['Old quote', stale ? `One price was ${((r.older_leg_age_ms || 0) / 1000).toFixed(1)} s old` : 'Both prices were fresh', raw - risk - stale, stale, 'text-3', stale ? `−${stale}` : '0'],
     ['Final confidence', 'What you see on the card', 0, fin, 'up', String(fin)],
   ];
@@ -37,13 +41,20 @@ function Waterfall({ r }: { r: OppRow }) {
   );
 }
 
-/** Measured: how gaps behaved inside release windows and busy news, against the rest (rows in memory). */
-function NewsVsGaps({ rows }: { rows: OppRow[] }) {
+// The busy-news measure was corrected on 27 Nov 2026 (retail-ui 350083c / f7d9516); gaps recorded
+// before then carry the old, inflated ratio, so they are not split into busy and calm.
+const RATIO_FIX_MS = Date.UTC(2026, 10, 27, 15, 21);
+const dayLabel = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+
+/** Measured: how gaps behaved inside release windows and busy news, against the rest. */
+function NewsVsGaps({ rows, note }: { rows: OppRow[]; note: string }) {
   const m = useMemo(() => {
     const inRel = rows.filter((r) => r.release_proximity != null), outRel = rows.filter((r) => r.release_proximity == null);
-    const busy = rows.filter((r) => (r.risk_ratio ?? 0) >= 1.5), calm = rows.filter((r) => r.risk_ratio != null && r.risk_ratio < 1.5);
+    const fixed = rows.filter((r) => r.ts_ms >= RATIO_FIX_MS);
+    const busy = fixed.filter((r) => (r.risk_ratio ?? 0) >= 1.5), calm = fixed.filter((r) => r.risk_ratio != null && r.risk_ratio < 1.5);
     const med = (xs: OppRow[]) => median(xs.map((r) => r.gap_pips));
-    return { inRel, outRel, busy, calm, medIn: med(inRel), medOut: med(outRel), medBusy: med(busy), medCalm: med(calm), learning: rows.length > 0 && rows.every((r) => r.risk_ratio == null) };
+    return { inRel, outRel, busy, calm, medIn: med(inRel), medOut: med(outRel), medBusy: med(busy), medCalm: med(calm),
+      oldOnly: rows.length > 0 && fixed.length === 0, learning: fixed.length > 0 && fixed.every((r) => r.risk_ratio == null) };
   }, [rows]);
   const line = (tone: 'release' | 'busy', title: string, a: OppRow[], b: OppRow[], ma: number | null, mb: number | null, aName: string, bName: string, empty: string) => (
     <div className="row" style={{ alignItems: 'flex-start', gap: 10, marginBottom: 14 }}><Chip tone={tone}>{tone === 'release' ? 'Release' : 'News'}</Chip><div><b style={{ fontSize: 13 }}>{title}</b>
@@ -54,8 +65,11 @@ function NewsVsGaps({ rows }: { rows: OppRow[] }) {
   return (
     <div className="card"><h3 style={{ marginBottom: 14 }}>What the news did to the gaps</h3>
       {line('release', 'Around big releases', m.inRel, m.outRel, m.medIn, m.medOut, 'within 15 min before to 10 min after a high-impact release', 'at other times', 'No gaps inside a release window yet (15 min before to 10 min after a high-impact release).')}
-      {line('busy', 'Busy news against calm news', m.busy, m.calm, m.medBusy, m.medCalm, 'while news ran at 1.5× normal or more', 'while it was calmer', m.learning ? 'Arbex is still learning what normal news looks like for these pairs, so busy and calm periods cannot be told apart yet.' : 'Not enough gaps in both busy and calm periods yet to compare.')}
-      <p className="small muted" style={{ margin: 0 }}>Measured on the gaps shown on this screen (up to the last 8 hours). Arbex trusts gaps a little less in these periods; the numbers show whether that was warranted.</p>
+      {line('busy', 'Busy news against calm news', m.busy, m.calm, m.medBusy, m.medCalm, 'while news ran at 1.5× normal or more', 'while it was calmer',
+        m.oldOnly ? 'These gaps were recorded before 27 Nov, when Arbex’s busy-news measure was corrected, so they are not split into busy and calm.'
+          : m.learning ? 'Arbex is still learning what normal news looks like for these pairs, so busy and calm periods cannot be told apart yet.'
+            : 'Not enough gaps in both busy and calm periods yet to compare.')}
+      <p className="small muted" style={{ margin: 0 }}>Measured on {note}. Arbex trusts gaps a little less in these periods; the numbers show whether that was warranted.</p>
     </div>
   );
 }
@@ -68,31 +82,42 @@ export function OpportunitiesScreen() {
   const cal = useRetail((s) => s.calendar);
   const snapPairs = useRetail((s) => s.snapshot?.pairs);
   const today = useRetail((s) => s.snapshot?.opportunities_today);
+  const lastOpps = useRetail((s) => s.lastSessionOpps);
+  const ledgerToday = useRetail((s) => s.ledger);
+  const lastEpisodes = useRetail((s) => s.lastSession);
   const now = useNow(5000);
   const set = useRetail((s) => s.set);
 
-  const rows = useMemo(() => (oppPair === 'All pairs' ? all : all.filter((r) => r.pair === oppPair)), [all, oppPair]);
+  // no gaps yet today (weekends, early mornings): show the last recorded trading session, labelled
+  const isLast = all.length === 0 && !!lastOpps && lastOpps.rows.length > 0;
+  const base = isLast ? lastOpps!.rows : all;
+  const lastDay = isLast ? dayLabel(lastOpps!.day) : '';
+  const rows = useMemo(() => (oppPair === 'All pairs' ? base : base.filter((r) => r.pair === oppPair)), [base, oppPair]);
   const sel = rows.find((r) => r.id === selectedId) || rows[rows.length - 1] || null;
   const quotes = useRetail((s) => (sel ? s.quotes[symOf(sel.pair)] : undefined));
 
+  // the stat cards count each gap once (a gap seen on 30 price updates is one gap, not 30)
+  const gapsShown = useMemo(() => {
+    const dayStartMs = now ? Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), new Date(now).getUTCDate()) : 0;
+    const eps = isLast ? (lastEpisodes?.episodes || []) : ledgerToday.filter((e) => e.start_ms >= dayStartMs);
+    return oppPair === 'All pairs' ? eps : eps.filter((e) => e.pair === oppPair);
+  }, [isLast, lastEpisodes, ledgerToday, oppPair, now]);
   const stats = useMemo(() => {
-    const lasted = rows.map((r) => r.lasted_ms).filter((v): v is number => v != null);
-    const busy = rows.filter((r) => (r.risk_ratio ?? 0) >= 1.5), calm = rows.filter((r) => (r.risk_ratio ?? 0) < 1.5);
-    const lastShare = (xs: OppRow[]) => { const l = xs.map((r) => r.lasted_ms).filter((v): v is number => v != null); return l.length >= 5 ? l.filter((v) => v >= 1000).length / l.length : null; };
+    const n = gapsShown.length;
     return {
-      count: rows.length, gap: median(rows.map((r) => r.gap_pips)),
-      lasted: lasted.length ? lasted.filter((v) => v >= 1000).length / lasted.length : null,
-      pen: rows.length ? rows.filter(penalised).length / rows.length : null,
-      busyLast: lastShare(busy), calmLast: lastShare(calm), busyN: busy.length,
+      count: n, gap: median(gapsShown.map((e) => e.gap_pips)),
+      lasted: n ? gapsShown.filter((e) => e.end_ms - e.start_ms >= 1000).length / n : null,
+      pen: n ? gapsShown.filter((e) => e.risk_penalty > 0).length / n : null,
     };
-  }, [rows]);
+  }, [gapsShown]);
 
-  const windowStart = now - 8 * 3_600_000;
+  const endMs = isLast ? (base.length ? base[base.length - 1].ts_ms : now) : now;
+  const windowStart = endMs - 8 * 3_600_000;
   const shown = useMemo(() => rows.filter((r) => r.ts_ms >= windowStart).slice(-2500), [rows, windowStart]);
   // the axis starts at the first dot drawn, so a capped list never leaves an empty left half
   const startMs = shown.length ? shown[0].ts_ms : now - 3_600_000;
   const dayStart = now ? Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), new Date(now).getUTCDate()) : 0;
-  const pairToday = useMemo(() => rows.filter((r) => r.ts_ms >= dayStart).length, [rows, dayStart]);
+  const pairToday = useMemo(() => (isLast ? rows.length : rows.filter((r) => r.ts_ms >= dayStart).length), [rows, dayStart, isLast]);
   const releases = useMemo(() => {
     const out: { atMs: number; label: string }[] = [];
     for (const p of snapPairs || []) {
@@ -102,7 +127,7 @@ export function OpportunitiesScreen() {
     for (const r of cal?.releases || []) if (r.impact?.toLowerCase().startsWith('high')) out.push({ atMs: Date.parse(r.utc), label: `${r.currency} ${r.event}` });
     return out;
   }, [snapPairs, cal, now]);
-  const hourly = oppPair === 'All pairs' ? hourlyAll : null;
+  const hourly = oppPair === 'All pairs' ? (isLast ? lastOpps!.hourly : hourlyAll) : null;
   const hourlyForPair = useMemo(() => {
     if (hourly) return hourly;
     const m = new Map<string, { hour: string; count: number; penalised: number; median_gap_pips: number | null }>();
@@ -120,14 +145,15 @@ export function OpportunitiesScreen() {
   const selId = sel?.id, selTs = sel?.ts_ms, selPair = sel?.pair;
   const [older, setOlder] = useState<{ id: string; by: Record<string, Quote[]> } | null>(null);
   const isOld = selTs != null && now > 0 && now - selTs > 9 * 60_000;
+  const fromDay = isLast ? lastOpps!.day : null;
   useEffect(() => {
     if (!selId || !selTs || !selPair || !isOld) return;
     let live = true;
-    getJson<{ series: { venue: string; points: Quote[] }[] }>(`/ui/quotes/${symOf(selPair)}?from_ms=${selTs - 15_000}&to_ms=${selTs + 10_000}`)
+    getJson<{ series: { venue: string; points: Quote[] }[] }>(`/ui/quotes/${symOf(selPair)}?from_ms=${selTs - 15_000}&to_ms=${selTs + 10_000}${fromDay ? `&day=${fromDay}` : ''}`)
       .then((r) => { if (live) setOlder({ id: selId, by: Object.fromEntries(r.data.series.map((x) => [x.venue, x.points])) }); })
       .catch(() => { /* display only */ });
     return () => { live = false; };
-  }, [selId, selTs, selPair, isOld]);
+  }, [selId, selTs, selPair, isOld, fromDay]);
   const source = sel && isOld ? (older?.id === sel.id ? older.by : undefined) : quotes;
   const sellQ = sel && source ? source[sel.sell_venue] || [] : [];
   const buyQ = sel && source ? source[sel.buy_venue] || [] : [];
@@ -140,17 +166,19 @@ export function OpportunitiesScreen() {
           <p className="sub">Moments when one venue will buy for more than another will sell for. Arbex finds them, explains them and shows how the news changed its <Term word="confidence" def={GLOSS.confidence} />.</p></div>
         <div className="tabs">{PAIRS.map((t) => <button key={t} className={`tab ${t === oppPair ? 'on' : ''}`} onClick={() => set({ oppPair: t, selectedOppId: null })}>{t}</button>)}</div>
       </div>
+      {isLast && <div className="banner" style={{ background: 'var(--bg-subtle)' }}><div className="txt"><b>No gaps yet today: showing {lastDay}, the last trading session</b>
+        <p>Every number and chart below comes from the gaps Arbex recorded on {lastDay}. Live gaps replace them as soon as the market produces one.</p></div></div>}
       <div className="grid g4">
-        <div className="card stat"><div className="lbl">Found today</div><div className="val num">{(oppPair === 'All pairs' ? today ?? pairToday : pairToday).toLocaleString()}</div><div className="cap">{oppPair === 'All pairs' ? 'detections, all pairs, since 00:00 UTC' : `${oppPair} detections since 00:00 UTC`}</div></div>
-        <div className="card stat"><div className="lbl">Typical gap</div><div className="val num">{stats.gap != null ? `${stats.gap.toFixed(2)} pips` : '—'}</div><div className="cap">Half of all gaps are smaller than this (unusual part)</div></div>
-        <div className="card stat"><div className="lbl">Lasted over 1 second</div><div className="val num">{pct(stats.lasted)}</div><div className="cap">The rest vanished almost instantly</div></div>
-        <div className="card stat"><div className="lbl">Trusted less due to news</div><div className="val num">{pct(stats.pen)}</div><div className="cap">Mostly around releases and news bursts</div></div>
+        <div className="card stat"><div className="lbl">{isLast ? `Gaps found on ${lastDay}` : 'Gaps found today'}</div><div className="val num">{stats.count.toLocaleString()}</div><div className="cap">{oppPair === 'All pairs' ? 'all pairs' : oppPair} · seen in {(oppPair === 'All pairs' ? (isLast ? lastOpps!.count : today ?? pairToday) : pairToday).toLocaleString()} price checks</div></div>
+        <div className="card stat"><div className="lbl">Typical gap</div><div className="val num">{stats.gap != null ? `${stats.gap.toFixed(2)} pips` : '—'}</div><div className="cap">Half of the gaps were smaller than this when first seen (unusual part)</div></div>
+        <div className="card stat"><div className="lbl">Lasted over 1 second</div><div className="val num">{pct(stats.lasted)}</div><div className="cap">of the gaps; the rest were gone by the next price update</div></div>
+        <div className="card stat"><div className="lbl">Trusted less due to news</div><div className="val num">{pct(stats.pen)}</div><div className="cap">of the gaps, when first seen</div></div>
       </div>
       <div className="card">
-        <div className="card-head"><div><h3>Every opportunity today, with the news around it</h3>
-          <p className="lead">Each dot is one price gap. Higher = bigger gap. Bigger dot = more confidence. Orange dots were trusted less because the news was busy; shaded periods had news at 1.5× normal or more. Click a dot to see why.</p></div>
+        <div className="card-head"><div><h3>{isLast ? `Every opportunity on ${lastDay}, with the news around it` : 'Every opportunity today, with the news around it'}</h3>
+          <p className="lead">Each dot is one detection: a gap seen on several price updates is a short run of dots. Higher = bigger gap. Bigger dot = more confidence. Orange dots were trusted less because the news was busy; shaded periods had news at 1.5× normal or more. Click a dot to see why.</p></div>
           <Chip>{shown.length.toLocaleString()} shown{shown.length >= 2500 ? ' (latest)' : ''}</Chip></div>
-        {shown.length ? <OppTimeline rows={shown} startMs={startMs} endMs={now} selectedId={sel?.id ?? null} releases={releases} onSelect={(id) => set({ selectedOppId: id })} />
+        {shown.length ? <OppTimeline rows={shown} startMs={startMs} endMs={endMs} selectedId={sel?.id ?? null} releases={isLast ? [] : releases} onSelect={(id) => set({ selectedOppId: id })} />
           : <div className="empty">No opportunities yet for {oppPair === 'All pairs' ? 'any pair' : oppPair}. They appear here the moment Arbex finds one.</div>}
         <div className="legend"><span><i className="round" style={{ background: 'var(--accent)', opacity: 0.8 }} />Opportunity (bigger = more confident)</span><span><i className="round" style={{ background: 'var(--busy)', opacity: 0.8 }} />Trusted less: news risk</span><span><i style={{ background: 'var(--busy-soft)' }} />Busy news</span><span><i className="line" style={{ background: 'var(--release)' }} />Scheduled release</span></div>
       </div>
@@ -158,9 +186,9 @@ export function OpportunitiesScreen() {
       <div className="grid split-420">
         <div className="card">
           <h3>Where a gap comes from{sel ? `: ${sel.pair} at ${hhmm(sel.ts_ms, true)}` : ''}</h3>
-          <p className="lead" style={{ marginBottom: 12 }}>{sel ? `${venueName(sel.sell_venue)}’s sell price went above ${venueName(sel.buy_venue)}’s buy price. While the lines are crossed you could buy on one and sell on the other for more.` : 'Pick an opportunity to see the two venues’ prices around it.'}</p>
-          {sel ? <VenueGap sell={sellQ} buy={buyQ} sellName={venueName(sel.sell_venue)} buyName={venueName(sel.buy_venue)} sellVenue={sel.sell_venue} buyVenue={sel.buy_venue} centerMs={sel.ts_ms} pair={sel.pair} /> : <div className="empty">No opportunity selected.</div>}
-          {sel && <div className="legend"><span><i className="line" style={{ background: `var(--${sel.sell_venue === 'kraken' ? 'kraken' : 'truefx'})` }} />{venueName(sel.sell_venue)}: price you can sell at (bid)</span><span><i className="line" style={{ background: `var(--${sel.buy_venue === 'kraken' ? 'kraken' : 'truefx'})` }} />{venueName(sel.buy_venue)}: price you can buy at (ask)</span><span><i style={{ background: 'var(--accent-soft)' }} />Crossed</span></div>}
+          <p className="lead" style={{ marginBottom: 12 }}>{sel ? `${venueName(sel.sell_venue)}’s sell price always sits about ${(sel.usual_gap_pips ?? 0).toFixed(1)} pips above ${venueName(sel.buy_venue)}’s buy price. A gap is when it goes further above than usual: shaded where the solid line is above the dashed one.` : 'Pick an opportunity to see the two venues’ prices around it.'}</p>
+          {sel ? <VenueGap sell={sellQ} buy={buyQ} sellName={venueName(sel.sell_venue)} buyName={venueName(sel.buy_venue)} sellVenue={sel.sell_venue} buyVenue={sel.buy_venue} centerMs={sel.ts_ms} pair={sel.pair} usualPips={sel.usual_gap_pips ?? 0} /> : <div className="empty">No opportunity selected.</div>}
+          {sel && <div className="legend"><span><i className="line" style={{ background: `var(--${sel.sell_venue === 'kraken' ? 'kraken' : 'truefx'})` }} />{venueName(sel.sell_venue)}: price you can sell at (bid)</span><span><i className="line" style={{ background: `var(--${sel.buy_venue === 'kraken' ? 'kraken' : 'truefx'})` }} />{venueName(sel.buy_venue)}: price you can buy at (ask)</span><span><i className="line" style={{ background: `var(--${sel.buy_venue === 'kraken' ? 'kraken' : 'truefx'})`, opacity: 0.6 }} />{venueName(sel.buy_venue)} buy price + usual offset (dashed)</span><span><i style={{ background: 'var(--accent-soft)' }} />Gap: above usual</span></div>}
           {sel && sel.full_diff_pips != null && sel.usual_gap_pips != null && <p className="small muted" style={{ margin: '8px 0 0' }}>The lines are {sel.full_diff_pips.toFixed(1)} pips apart at the gap; {sel.usual_gap_pips.toFixed(1)} of that is the usual offset between these two venues, so Arbex counts only {sel.gap_pips.toFixed(2)} pips as the gap.</p>}
         </div>
         <div className="card"><h3>Why this confidence?</h3>
@@ -169,8 +197,8 @@ export function OpportunitiesScreen() {
         </div>
       </div>
       <div className="grid split-420">
-        <div className="card"><h3>Opportunities per hour</h3><p className="lead" style={{ marginBottom: 12 }}>Coloured by the share Arbex trusted less because of news (blue: few, orange: some, red: most).</p><HourlyBars hourly={hourlyForPair} /></div>
-        <NewsVsGaps rows={rows} />
+        <div className="card"><h3>Gap detections per hour</h3><p className="lead" style={{ marginBottom: 12 }}>Price checks that saw a gap, per hour. Coloured by the share Arbex trusted less because of news (blue: few, orange: some, red: most).</p><HourlyBars hourly={hourlyForPair} /></div>
+        <NewsVsGaps rows={rows} note={isLast ? `the gaps recorded on ${lastDay}` : 'the gaps shown on this screen (up to the last 8 hours)'} />
       </div>
       <div className="card list">
         <div className="list-head"><h3>Latest opportunities</h3><div className="row"><Chip>Newest first</Chip><PriceStatusChip /></div></div>

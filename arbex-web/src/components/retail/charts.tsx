@@ -184,8 +184,10 @@ export const OppTimeline = memo(function OppTimeline({ rows, startMs, endMs, sel
 });
 
 /** Sell venue's bid against buy venue's ask; shaded where the first is above the second (a gap). */
-export const VenueGap = memo(function VenueGap({ sell, buy, sellName, buyName, sellVenue = 'kraken', buyVenue = 'truefx', centerMs, spanMs = 20_000, pair }: {
+export const VenueGap = memo(function VenueGap({ sell, buy, sellName, buyName, sellVenue = 'kraken', buyVenue = 'truefx', centerMs, spanMs = 20_000, pair, usualPips = 0 }: {
   sell: Quote[]; buy: Quote[]; sellName: string; buyName: string; sellVenue?: string; buyVenue?: string; centerMs: number; spanMs?: number; pair: string;
+  /** the venues' usual offset at the time (sell bid minus buy ask, in pips): only the part above it is a gap */
+  usualPips?: number;
 }) {
   const colourOf = (v: string) => `var(--${v === 'kraken' ? 'kraken' : 'truefx'})`;   // by venue, never by role
   const VW = 600, VH = 200, L = 62, s0 = centerMs - spanMs / 2, s1 = centerMs + spanMs / 2;
@@ -193,7 +195,8 @@ export const VenueGap = memo(function VenueGap({ sell, buy, sellName, buyName, s
   const inWin = (q: Quote) => q[0] >= s0 - 5000 && q[0] <= s1;
   const S = sell.filter(inWin), B = buy.filter(inWin);
   if (S.length < 2 || B.length < 2) return <div className="spark-empty" style={{ height: VH }}>Not enough recent prices from both venues for this moment.</div>;
-  const vals = [...S.map((q) => q[1]), ...B.map((q) => q[2])];
+  const pipSz = pair.includes('JPY') ? 0.01 : 0.0001, usual = usualPips * pipSz;
+  const vals = [...S.map((q) => q[1]), ...B.map((q) => q[2]), ...B.map((q) => q[2] + usual)];
   const lo = Math.min(...vals), hi = Math.max(...vals), pad = (hi - lo || 1e-5) * 0.25;
   const x = (t: number) => L + clamp((t - s0) / (s1 - s0), 0, 1) * (VW - L), y = (v: number) => VH - 10 - (v - lo + pad) / (hi - lo + 2 * pad) * (VH - 20);
   const stepPath = (pts: [number, number][]) => pts.map(([t, v], i) => (i === 0 ? `M${x(t).toFixed(1)},${y(v).toFixed(1)}` : `H${x(t).toFixed(1)}V${y(v).toFixed(1)}`)).join('') + `H${VW}`;
@@ -203,7 +206,8 @@ export const VenueGap = memo(function VenueGap({ sell, buy, sellName, buyName, s
   const crossed: [number, number][] = [];
   let start: number | null = null;
   for (const t of events) {
-    const bid = at(S, t, 1), ask = at(B, t, 2), c = bid != null && ask != null && bid > ask;
+    // a gap only while the sell price is above the buy price PLUS the usual offset between the venues
+    const bid = at(S, t, 1), ask = at(B, t, 2), c = bid != null && ask != null && bid > ask + usual + 1e-12;
     if (c && start == null) start = t;
     if (!c && start != null) { crossed.push([start, t]); start = null; }
   }
@@ -218,12 +222,14 @@ export const VenueGap = memo(function VenueGap({ sell, buy, sellName, buyName, s
       {ticks.map((v) => <g key={v}><line x1={L} x2={VW} y1={y(v)} y2={y(v)} stroke="var(--grid)" /><text x={L - 6} y={y(v) + 4} fontSize={10.5} fill="var(--text-3)" textAnchor="end">{v.toFixed(dp)}</text></g>)}
       <path d={stepPath(B.map((q) => [q[0], q[2]]))} stroke={colourOf(buyVenue)} strokeWidth={2.5} fill="none" />
       <path d={stepPath(S.map((q) => [q[0], q[1]]))} stroke={colourOf(sellVenue)} strokeWidth={2.5} fill="none" />
+      {usual > 0 && <path d={stepPath(B.map((q) => [q[0], q[2] + usual]))} stroke={colourOf(buyVenue)} strokeWidth={1.6} strokeDasharray="6 4" fill="none" />}
       <line x1={x(centerMs)} x2={x(centerMs)} y1={6} y2={VH - 6} stroke="var(--text-3)" strokeDasharray="3 4" />
       {[s0, centerMs, s1].map((t, i) => <text key={i} x={x(t)} y={VH + 16} fontSize={11} fill="var(--text-3)" textAnchor={i === 0 ? 'start' : i === 2 ? 'end' : 'middle'}>{hhmm(t, true)}</text>)}
-      <text x={L + 6} y={22} fontSize={11} fontFamily="Inter" fill="var(--text-2)">{`${sellName} sell price vs ${buyName} buy price · ${crossed.length ? `crossed ${crossed.length}×` : 'no cross in this window'}`}</text>
+      <text x={L + 6} y={22} fontSize={11} fontFamily="Inter" fill="var(--text-2)">{`${sellName} sell price vs ${buyName} buy price${usual > 0 ? ` + usual ${usualPips.toFixed(1)} pips` : ''} · ${crossed.length ? `above it ${crossed.length}×` : 'never above it in this window'}`}</text>
       {ht != null && hb != null && ha != null && <CrossReadout x={x(ht)} y={null} top={10} bot={VH - 10} left={L} right={VW} W={VW} lines={[
         ['', hhmm(ht, true)], [`${sellName} sell`, hb.toFixed(dp)], [`${buyName} buy`, ha.toFixed(dp)],
-        ['Difference', `${hb - ha >= 0 ? '+' : '−'}${(Math.abs(hb - ha) / pip).toFixed(1)} pips`, hb > ha ? 'up' : undefined]]} />}
+        ['Difference', `${hb - ha >= 0 ? '+' : '−'}${(Math.abs(hb - ha) / pip).toFixed(1)} pips`],
+        ['Above usual', `${hb - ha - usual >= 0 ? '+' : '−'}${(Math.abs(hb - ha - usual) / pip).toFixed(2)} pips`, hb - ha - usual > 0 ? 'up' : undefined]]} />}
     </svg>
   );
 });

@@ -2,7 +2,7 @@
 // that fetches each /ui resource once for every screen. Started once by the app shell and kept
 // for the life of the tab, so navigating between screens never reconnects or refetches.
 import { useEffect } from 'react';
-import { getJson, SYMBOLS, WS_BASE, type BarsResp, type CalendarResp, type LedgerEpisode, type LedgerResp, type NewsResp, type OppsResp, type Snapshot } from './api';
+import { getJson, SYMBOLS, WS_BASE, type BarsResp, type CalendarResp, type Hourly, type LedgerEpisode, type LedgerResp, type NewsResp, type OppRow, type OppsResp, type Snapshot } from './api';
 import { DEFAULT_SETTINGS, SETTINGS_KEY, type LedgerSettings } from './ledger';
 import { useRetail, type Quote } from './store';
 
@@ -51,9 +51,12 @@ function jobs(): Job[] {
       apply: (d) => {
         const today = new Date().toISOString().slice(0, 10);
         const day = ((d as { days: { day: string; bytes: number }[] }).days || []).find((x) => x.day < today && x.bytes > 0);
-        if (!day || st().lastSession?.day === day.day) return;
+        if (!day || (st().lastSession?.day === day.day && st().lastSessionOpps?.day === day.day)) return;
         getJson<{ day: string; episodes: LedgerEpisode[]; detections: number }>(`/ui/ledger/day/${day.day}`)
           .then((r) => st().set({ lastSession: { day: r.data.day, episodes: r.data.episodes, detections: r.data.detections } }))
+          .catch(() => { /* display only */ });
+        getJson<{ day: string; rows: OppRow[]; hourly: Hourly[]; count: number }>(`/ui/opportunities/day/${day.day}`)
+          .then((r) => st().set({ lastSessionOpps: { day: r.data.day, rows: r.data.rows, hourly: r.data.hourly, count: r.data.count } }))
           .catch(() => { /* display only */ });
       },
     },

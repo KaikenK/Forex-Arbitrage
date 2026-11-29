@@ -20,6 +20,7 @@ interface RetailState {
   ledgerDetections: number;
   ledgerSettings: LedgerSettings;
   lastSession: { day: string; episodes: LedgerEpisode[]; detections: number } | null;   // last recorded trading day
+  lastSessionOpps: { day: string; rows: OppRow[]; hourly: Hourly[]; count: number } | null;
   bars: Record<string, BarsResp>;
   quotes: Record<string, Record<string, Quote[]>>; // symbol -> venue -> recent quotes (10 min)
   liveStatus: Record<string, unknown> | null;
@@ -52,7 +53,7 @@ const samples: Record<string, number[]> = {};
 
 export const useRetail = create<RetailState>((set, get) => ({
   snapshot: null, opps: [], hourly: [], news: null, calendar: null, bars: {}, quotes: {},
-  ledger: [], ledgerDetections: 0, ledgerSettings: DEFAULT_SETTINGS, lastSession: null,
+  ledger: [], ledgerDetections: 0, ledgerSettings: DEFAULT_SETTINGS, lastSession: null, lastSessionOpps: null,
   liveStatus: null, semMetrics: null, semStatus: null, wsConnected: false, lastTickAt: null, perf: {},
   theme: null, oppPair: 'All pairs', selectedOppId: null, articleId: null, newsFilter: 'All', panelOpen: true, pair: 'EUR/USD',
 
