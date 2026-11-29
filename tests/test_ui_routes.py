@@ -195,3 +195,49 @@ def test_news_merges_scores_tags_currencies_and_levels():
     # counted at publication time (5 min ago), not arrival (1 min ago)
     assert body["counts"]["last_5_min"] == 0 and body["counts"]["last_30_min"] == 1
     assert sum(body["counts"]["pulse_5min_2h"]) == 1
+
+
+def test_both_venues_quotes_and_bars():
+    now = int(time.time() * 1000)
+    tick = lambda k, bid: {"time_ms": now - k * 1000, "bid": bid, "ask": bid + 0.0002, "mid": bid + 0.0001}
+    buffers = {"spot_kraken_eurusd": {"EURUSD": [tick(k, 1.0840) for k in range(120, 0, -1)]},
+               "spot_truefx_eurusd": {"EURUSD": [tick(k, 1.0843) for k in range(120, 0, -1)]}}
+    state = ui_routes.UIState()
+    state.fold_ticks(buffers)
+    state.fold_ticks(buffers)                                   # a second fold adds no duplicates
+    series = {s["venue"]: s["points"] for s in state.quotes("EURUSD", now - 30_000, now - 20_000)}
+    assert set(series) == {"kraken", "truefx"}
+    assert len(series["kraken"]) == 12                           # 11 in the window + the one in force at its start
+    assert series["truefx"][0][1] == 1.0843 and series["truefx"][0][0] < now - 30_000
+    bars = state.bars("EURUSD", 10)
+    assert set(bars["by_venue"]) == {"kraken", "truefx"} and bars["venue"] == "truefx"
+
+
+def test_feed_switch_forgets_the_old_feed():
+    rows = [_row(i) for i in range(3)]
+    client, state = _client(rows=rows)
+    assert client.get("/ui/bars/EURUSD?minutes=10").json()["bars"]          # seeded and folded
+    gen = state.generation
+    state.reset_market()
+    assert state.generation == gen + 1 and not state.rows and state.hourly(None) == []
+    assert state.bars("EURUSD", 10)["bars"] == [] and state.quotes("EURUSD", 0, 10**13) == []
+    assert client.get("/ui/bars/EURUSD?minutes=10").json()["bars"]          # re-seeded from the new feed
+
+
+def test_seed_waits_for_the_recording(tmp_path):
+    """A request before the live feed is set up (no recording yet) must not use up the one seed."""
+    rec = {"path": None}
+    state = ui_routes.UIState()
+    ctx = ui_routes.UIContext(state=state, symbols=lambda: [], last_ticks=lambda: {}, legs=lambda: [],
+                              feed_status=lambda: {}, tick_buffers=lambda: {}, currency_bias=None, bridge=None,
+                              pairs=lambda: [], spot_file=lambda: rec["path"])
+    app = FastAPI()
+    app.include_router(ui_routes.build_router(ctx))
+    c = TestClient(app)
+    assert c.get("/ui/bars/EURUSD?minutes=60").json()["bars"] == []          # no recording yet
+    spot = tmp_path / "spot.jsonl"
+    now = int(time.time() * 1000)
+    spot.write_text("\n".join(json.dumps({"symbol": "EURUSD", "provider": "kraken", "bid": 1.08, "ask": 1.0802,
+                                          "recv_ts_ms": now - k * 1000}) for k in range(300, 0, -1)), encoding="utf-8")
+    rec["path"] = spot
+    assert len(c.get("/ui/bars/EURUSD?minutes=60").json()["bars"]) >= 5       # seeded once it exists

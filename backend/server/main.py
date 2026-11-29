@@ -426,7 +426,7 @@ def _reset_market_caches() -> None:
         bar_aggregators[symbol] = MultiIntervalAggregator(DEFAULT_INTERVALS, ws_manager)
     ws_manager.reset_feed_state()
     live_opportunities.clear()
-    ui_state.rows.clear()
+    ui_state.reset_market()            # charts, counts and quotes of the old feed too
 
 
 async def _start_orderbook_service(symbols: Optional[List[str]] = None) -> None:

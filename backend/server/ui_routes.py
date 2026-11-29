@@ -18,8 +18,10 @@ time from network time.
 from __future__ import annotations
 
 import asyncio
+import bisect
 import json
 import statistics
+from array import array
 import time
 from collections import OrderedDict, deque
 from dataclasses import dataclass
@@ -81,6 +83,29 @@ def _iso_ms(value: Any) -> Optional[int]:
 # State
 # ----------------------------------------------------------------------------------------------
 
+class _QuoteSeries:
+    """One venue's bid/ask for one pair, time-ordered, about a day at 1 Hz (compact arrays, not dicts)."""
+
+    CAP = 90_000                       # ~25 h of one-second polls
+
+    def __init__(self) -> None:
+        self.ts, self.bid, self.ask = array("d"), array("d"), array("d")
+
+    def add(self, ts: float, bid: float, ask: float) -> None:
+        if self.ts and ts <= self.ts[-1]:
+            return                     # already have it (recording and tick buffer overlap)
+        self.ts.append(ts); self.bid.append(bid); self.ask.append(ask)
+        if len(self.ts) > self.CAP + 5_000:
+            cut = len(self.ts) - self.CAP
+            del self.ts[:cut]; del self.bid[:cut]; del self.ask[:cut]
+
+    def window(self, start: float, end: float, lead: int = 1) -> List[List[float]]:
+        """Points in [start, end], plus `lead` points before start (the price in force at start)."""
+        i = max(0, bisect.bisect_left(self.ts, start) - lead)
+        j = bisect.bisect_right(self.ts, end)
+        return [[int(self.ts[k]), self.bid[k], self.ask[k]] for k in range(i, j)]
+
+
 class UIState:
     """Display-only bookkeeping for the retail dashboard."""
 
@@ -93,6 +118,19 @@ class UIState:
         self._day_open: Dict[str, Dict[str, Any]] = {}
         self._bars = {}
         self._folded_to = {}
+        self._quotes: Dict[tuple, _QuoteSeries] = {}   # (symbol, venue) -> a day of bid/ask, for any gap's chart
+        self.generation = 0                              # bumped by reset_market: the router re-seeds
+
+    def reset_market(self) -> None:
+        """A feed switch (live <-> replay): forget every price and gap of the previous feed, so a replay
+        never mixes into today's charts and counts. The router then re-seeds from the new feed's recording."""
+        self.rows.clear()
+        self._hourly.clear()
+        self._durations.clear()
+        self._episodes.clear()
+        self._day_open.clear()
+        self._bars, self._folded_to, self._quotes = {}, {}, {}
+        self.generation += 1
 
     # -- opportunities -------------------------------------------------------------------------
     def observe_row(self, row: Dict[str, Any]) -> None:
@@ -259,6 +297,9 @@ class UIState:
                     ts, mid = int(t.get("time_ms") or 0), _f(t.get("mid"))
                     if ts > last and mid:
                         self._bar_add(symbol, venue, ts, mid)
+                        bid, ask = _f(t.get("bid")), _f(t.get("ask"))
+                        if bid and ask:
+                            self._quote_add(symbol, venue, ts, bid, ask)
                         newest = max(newest, ts)
                         added += 1
                 self._folded_to[key] = newest
@@ -282,9 +323,20 @@ class UIState:
                     sym, venue = q.get("symbol"), q.get("provider")
                     if sym and venue and bid and ask and ts:
                         self._bar_add(sym, str(venue), int(ts), (bid + ask) / 2)
+                        self._quote_add(sym, str(venue), int(ts), bid, ask)
         except OSError:
             return 0
         return n
+
+    def _quote_add(self, symbol: str, venue: str, ts: int, bid: float, ask: float) -> None:
+        if not hasattr(self, "_quotes"):
+            self._quotes = {}
+        self._quotes.setdefault((symbol, venue), _QuoteSeries()).add(float(ts), bid, ask)
+
+    def quotes(self, symbol: str, start_ms: int, end_ms: int) -> List[Dict[str, Any]]:
+        """Every venue's bid/ask for `symbol` between two times (the venue-gap chart for any gap today)."""
+        return [{"venue": venue, "points": series.window(start_ms, end_ms)}
+                for (sym, venue), series in sorted(getattr(self, "_quotes", {}).items()) if sym == symbol]
 
     def bars(self, symbol: str, minutes: int) -> Dict[str, Any]:
         if not hasattr(self, "_bars"):
@@ -295,8 +347,9 @@ class UIState:
         # one venue's prices (mixing venues would add their basis to the line); prefer the fuller one
         venue, bars = max(candidates, key=lambda vb: (len(vb[1]), vb[0] == "truefx"))
         since = int(time.time() * 1000) - minutes * 60_000
-        return {"venue": venue, "bars": [[t, *[round(v, 6) for v in bar[:4]], bar[4]]
-                                          for t, bar in bars.items() if t >= since]}
+        rows = lambda b: [[t, *[round(v, 6) for v in bar[:4]], bar[4]] for t, bar in b.items() if t >= since]
+        # every venue too, so a chart can draw both prices (the gap is the distance between them)
+        return {"venue": venue, "bars": rows(bars), "by_venue": {v: rows(b) for v, b in sorted(candidates)}}
 
 
 def compact_row(row: Dict[str, Any]) -> Dict[str, Any]:
@@ -398,19 +451,27 @@ def build_router(ctx: UIContext) -> APIRouter:
                 pass
             await asyncio.sleep(FOLD_EVERY_S)
 
-    async def _seed() -> None:
+    async def _seed() -> bool:
+        """False while the feed has no recording yet (the first request can arrive before the live feed
+        is set up, e.g. a launcher's readiness check): the next request tries again."""
         try:
             spot = ctx.spot_file()
+            if spot is None:
+                return False
             await asyncio.to_thread(ctx.state.seed_day_open, spot)
             await asyncio.to_thread(ctx.state.seed_bars, spot)
             await asyncio.to_thread(ctx.state.seed_rows, ctx.opportunities_file())
         except Exception:          # display only: an unreadable recording just means no history
             pass
+        return True
 
     async def _ensure_started() -> None:
         """First /ui request: seed from today's recording (every caller waits for the same seed, so
         the first incremental fetch cannot miss the reloaded rows), then keep folding ticks into bars."""
-        if seeded.get("task") is None:
+        task = seeded.get("task")
+        retry = task is not None and task.done() and not task.cancelled() and task.result() is False
+        if task is None or retry or seeded.get("gen") != ctx.state.generation:
+            seeded["gen"] = ctx.state.generation          # first request, or the feed was switched
             seeded["task"] = asyncio.create_task(_seed())
         await asyncio.shield(seeded["task"])
         if folder["task"] is None or folder["task"].done():
@@ -609,6 +670,21 @@ def build_router(ctx: UIContext) -> APIRouter:
         ctx.state.fold_ticks(ctx.tick_buffers())       # include the last few seconds
         sym = symbol.replace("/", "").upper()
         out = {"symbol": sym, "pair": pair_name(sym), **ctx.state.bars(sym, max(1, min(minutes, 1440)))}
+        timer.header(response)
+        return out
+
+    # -- both venues' quotes around a moment --------------------------------------------------------
+    @router.get("/quotes/{symbol:path}")
+    async def quotes(symbol: str, response: Response, from_ms: int, to_ms: int) -> Dict[str, Any]:
+        """Bid/ask of every venue for one pair between two times (at most 15 minutes), from today's
+        recording and the live tick buffers, so any gap on screen can show its two prices crossing."""
+        timer = _Timer()
+        await _ensure_started()
+        ctx.state.fold_ticks(ctx.tick_buffers())
+        sym = symbol.replace("/", "").upper()
+        to_ms = max(to_ms, from_ms)
+        from_ms = max(from_ms, to_ms - 15 * 60_000)
+        out = {"symbol": sym, "pair": pair_name(sym), "series": ctx.state.quotes(sym, from_ms, to_ms)}
         timer.header(response)
         return out
 
