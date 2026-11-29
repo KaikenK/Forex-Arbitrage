@@ -12,20 +12,19 @@ export interface LedgerSettings {
   basis: GrossBasis;     // gross at the exact quoted prices, or on the detected (unusual) gap only
 }
 
-/** About $5 per $1M per leg: a typical professional (prime-broker / ECN) FX commission. An assumption, labelled as one. */
-export const PRO_FEE = 0.000005;
-/** Kraken's entry-tier fee on its FX pairs, per leg (research notes, checked 26 Nov 2026). */
-export const RETAIL_KRAKEN_FEE = 0.002;
-export const SCENARIOS = {
-  professional: { krakenFee: PRO_FEE, otherFee: PRO_FEE, label: 'At professional costs', note: 'about $5 per $1M per leg' },
-  retail: { krakenFee: RETAIL_KRAKEN_FEE, otherFee: PRO_FEE, label: 'At retail Kraken fees', note: '0.20% per Kraken leg' },
-} as const;
+// Owner's choice (29 Nov): the demo shows what the detected gaps make, after ONE assumed trading fee, the
+// same at both venues and shown on screen as an assumption. Default $5 per $1M traded per leg.
+export const DEFAULT_FEE_PER_MILLION = 5;
+export const FEE_PRESETS: [number, string][] = [[0, '$0'], [2, '$2'], [5, '$5'], [10, '$10']];   // per $1M per leg
+export const feeFromPerMillion = (dollars: number) => dollars / 1_000_000;
+export const feePerMillion = (s: LedgerSettings) => s.krakenFee * 1_000_000;
 
-// Headline = value of the gaps found (the unusual part above the venues' usual offset), owner's choice 29 Nov.
-export const DEFAULT_SETTINGS: LedgerSettings = { notional: 1_000_000, krakenFee: PRO_FEE, otherFee: PRO_FEE, basis: 'unusual' };
-export const KRAKEN_PRESETS: [number, string][] = [[PRO_FEE, '0.0005% (professional)'], [0.001, '0.10%'], [RETAIL_KRAKEN_FEE, '0.20% (Kraken retail)'], [0, '0%']];
-export const NOTIONALS: [number, string][] = [[100_000, '100k'], [1_000_000, '1M'], [10_000_000, '10M']];
-export const SETTINGS_KEY = 'arbex-ledger-v2';
+// Value = the unusual part of each gap (above the venues' permanent 2-4 pip offset), owner's choice 29 Nov.
+export const DEFAULT_SETTINGS: LedgerSettings = {
+  notional: 1_000_000, krakenFee: feeFromPerMillion(DEFAULT_FEE_PER_MILLION), otherFee: feeFromPerMillion(DEFAULT_FEE_PER_MILLION), basis: 'unusual',
+};
+export const NOTIONALS: [number, string][] = [[100_000, '$100k'], [1_000_000, '$1M'], [10_000_000, '$10M']];
+export const SETTINGS_KEY = 'arbex-ledger-v3';
 
 const legFee = (venue: string, s: LedgerSettings) => (venue === 'kraken' ? s.krakenFee : s.otherFee);
 

@@ -54,7 +54,7 @@ export const useRetail = create<RetailState>((set, get) => ({
   snapshot: null, opps: [], hourly: [], news: null, calendar: null, bars: {}, quotes: {},
   ledger: [], ledgerDetections: 0, ledgerSettings: DEFAULT_SETTINGS, lastSession: null,
   liveStatus: null, semMetrics: null, semStatus: null, wsConnected: false, lastTickAt: null, perf: {},
-  theme: null, oppPair: 'EUR/USD', selectedOppId: null, articleId: null, newsFilter: 'All', panelOpen: true, pair: 'EUR/USD',
+  theme: null, oppPair: 'All pairs', selectedOppId: null, articleId: null, newsFilter: 'All', panelOpen: true, pair: 'EUR/USD',
 
   set: (patch) => set(patch),
 
