@@ -367,6 +367,7 @@ class UIContext:
     spot_file: Callable[[], Optional[Path]] = lambda: None
     to_pips: Callable[[float, str], float] = lambda diff, symbol: diff * (100 if symbol.endswith("JPY") else 10000)
     opportunities_file: Callable[[], Optional[Path]] = lambda: None
+    recordings_root: Callable[[], Optional[Path]] = lambda: None       # one folder per UTC day
     # {"status": "live" | "unavailable" | "never_fetched" | ..., "age_s": seconds since the last good fetch}
     news_health: Callable[[], Dict[str, Any]] = lambda: {}
     episode_tolerance_ms: int = paper_ledger.DEFAULT_TOLERANCE_MS
@@ -533,6 +534,56 @@ def build_router(ctx: UIContext) -> APIRouter:
         timer.header(response)
         return out
 
+    # -- a recorded day's hypothetical P&L (weekends and restarts: show the last trading session) --
+    day_cache: Dict[str, Any] = {}
+
+    def _recorded_days() -> List[Dict[str, Any]]:
+        root = ctx.recordings_root()
+        if root is None or not root.is_dir():
+            return []
+        out = []
+        for d in root.iterdir():
+            f = d / "opportunities.jsonl"
+            if d.is_dir() and len(d.name) == 10 and d.name[4] == "-" and d.name[7] == "-" and f.is_file():
+                out.append({"day": d.name, "bytes": f.stat().st_size})
+        return sorted(out, key=lambda x: x["day"], reverse=True)
+
+    @router.get("/ledger/days")
+    async def ledger_days(response: Response) -> Dict[str, Any]:
+        timer = _Timer()
+        out = {"days": await asyncio.to_thread(_recorded_days)}
+        timer.header(response)
+        return out
+
+    @router.get("/ledger/day/{day}")
+    async def ledger_day(day: str, response: Response) -> Dict[str, Any]:
+        """Episodes for one recorded UTC day, from its opportunities.jsonl (only listed day names)."""
+        timer = _Timer()
+        listed = {d["day"]: d for d in await asyncio.to_thread(_recorded_days)}
+        if day not in listed:
+            timer.header(response)
+            return {"day": day, "available": False, "episodes": [], "detections": 0}
+        path = ctx.recordings_root() / day / "opportunities.jsonl"
+        key = (day, listed[day]["bytes"])
+        if day_cache.get("key") != key:
+            def _load() -> Dict[str, Any]:
+                rows = []
+                with path.open("r", encoding="utf-8") as fh:
+                    for line in fh:
+                        try:
+                            rows.append(compact_row(json.loads(line)))
+                        except (ValueError, TypeError, AttributeError):
+                            continue
+                rows.sort(key=lambda r: r["ts_ms"])
+                return {"episodes": paper_ledger.build_episodes(rows, ctx.episode_tolerance_ms), "detections": len(rows)}
+            try:
+                day_cache.update(key=key, payload=await asyncio.to_thread(_load))
+            except OSError:
+                day_cache.update(key=key, payload={"episodes": [], "detections": 0})
+        out = {"day": day, "available": True, **day_cache["payload"]}
+        timer.header(response)
+        return out
+
     # -- prices -----------------------------------------------------------------------------------
     @router.get("/prices/{symbol:path}")
     async def prices(symbol: str, response: Response, seconds: int = 120) -> Dict[str, Any]:
@@ -599,8 +650,11 @@ def build_router(ctx: UIContext) -> APIRouter:
                      for p, v in ((bias or {}).get("pairs") or {}).items()}
         items = await asyncio.to_thread(_merged_news, ctx, max(10, min(limit, 300)), baselines)
         now_ms = int(time.time() * 1000)
-        # FX headlines only: most of the feed is general business news (about 4 in 5 items)
-        stamps = [it["received_ms"] for it in items if it.get("received_ms") and it.get("level") != "not_fx"]
+        # FX headlines only: most of the feed is general business news (about 4 in 5 items). Counted at
+        # publication time when the feed gives one: a restart re-delivers the feed's backlog, which
+        # counted at arrival made a fake "much busier" spike.
+        stamps = [(it.get("published_ms") or it["received_ms"]) for it in items
+                  if it.get("received_ms") and it.get("level") != "not_fx"]
         pulse = [0] * 24      # FX headlines per 5 minutes over the last 2 hours, oldest first
         for ts in stamps:
             age = now_ms - ts

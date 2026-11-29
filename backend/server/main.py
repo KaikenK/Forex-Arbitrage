@@ -1109,6 +1109,7 @@ app.include_router(ui_routes.build_router(ui_routes.UIContext(
     spot_file=_ui_spot_file,
     to_pips=to_pips,
     opportunities_file=_ui_opportunities_file,
+    recordings_root=_recordings_root,
     news_health=_ui_news_health,
     episode_tolerance_ms=_ui_episode_tolerance_ms(),
 )))

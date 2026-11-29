@@ -129,6 +129,27 @@ def test_ledger_route_and_snapshot_health():
     assert snap["news_service"] == {"status": None, "age_s": None}
 
 
+def test_recorded_day_ledger(tmp_path):
+    day = tmp_path / "2026-11-26"
+    day.mkdir()
+    t0 = 1_795_699_286_712
+    (day / "opportunities.jsonl").write_text("\n".join(json.dumps({**_row(i, ts=t0 + i * 1400), "id": f"d{i}"})
+                                                       for i in range(3)) + "\n", encoding="utf-8")
+    (tmp_path / "not-a-day").mkdir()
+    state = ui_routes.UIState()
+    ctx = ui_routes.UIContext(state=state, symbols=lambda: [], last_ticks=lambda: {}, legs=lambda: [],
+                              feed_status=lambda: {}, tick_buffers=lambda: {}, currency_bias=None, bridge=None,
+                              pairs=lambda: [], recordings_root=lambda: tmp_path)
+    app = FastAPI()
+    app.include_router(ui_routes.build_router(ctx))
+    c = TestClient(app)
+    assert c.get("/ui/ledger/days").json()["days"] == [{"day": "2026-11-26", "bytes": (day / "opportunities.jsonl").stat().st_size}]
+    body = c.get("/ui/ledger/day/2026-11-26").json()
+    assert body["available"] and body["detections"] == 3 and [e["detections"] for e in body["episodes"]] == [3]
+    assert c.get("/ui/ledger/day/2026-01-01").json()["available"] is False          # only listed day names
+    assert c.get("/ui/ledger/day/..%2F..%2Fsecret").status_code == 404              # never a path
+
+
 def test_prices_history_per_venue():
     client, _ = _client()
     body = client.get("/ui/prices/EUR%2FUSD?seconds=30").json()
@@ -171,4 +192,6 @@ def test_news_merges_scores_tags_currencies_and_levels():
     assert item["pairs"]["EUR/USD"]["expected_move_bps"] == 24.0
     assert item["pairs"]["EUR/USD"]["ratio_to_normal"] == 4.8 and item["level"] == "very_busy"
     assert item["delay_ms"] == 240_000
-    assert body["counts"]["last_5_min"] == 1 and sum(body["counts"]["pulse_5min_2h"]) == 1
+    # counted at publication time (5 min ago), not arrival (1 min ago)
+    assert body["counts"]["last_5_min"] == 0 and body["counts"]["last_30_min"] == 1
+    assert sum(body["counts"]["pulse_5min_2h"]) == 1
