@@ -6,6 +6,10 @@ import { symOf, type NewsItem } from '@/lib/retail/api';
 import { MomentChart, PulseBars } from '../charts';
 import { ArticleRowCompact } from './shared';
 import { ReactionTable } from './Reaction';
+import { pairForCurrency } from '@/lib/retail/reaction';
+import { SYMBOLS, pairOf } from '@/lib/retail/api';
+
+const TRACKED: string[] = SYMBOLS.map((s) => pairOf(s));
 import { CCY_NAME, Chip, GLOSS, Icon, Term, ago, hhmm, levelName, levelTone, minutesText } from '../ui';
 import { useNow } from './Market';
 
@@ -28,7 +32,10 @@ function Panel({ a }: { a: NewsItem | undefined }) {
   const open = useRetail((s) => s.panelOpen);
   const set = useRetail((s) => s.set);
   const opps = useRetail((s) => s.opps);
-  const firstPair = a?.relevant_pairs[0] || (a?.release?.release_currency === 'USD' ? 'EUR/USD' : undefined);
+  // a pair Arbex records prices for (USD/INR has no live feed in this setup), else the release's pair
+  const firstPair = a?.relevant_pairs.find((p) => TRACKED.includes(p))
+    || (a?.release?.release_currency ? pairForCurrency(a.release.release_currency) || undefined : undefined)
+    || a?.relevant_pairs[0];
   const bars = useRetail((s) => (firstPair ? s.bars[symOf(firstPair)] : undefined));
   const now = useNow(5000);
   const effect = useMemo(() => {
