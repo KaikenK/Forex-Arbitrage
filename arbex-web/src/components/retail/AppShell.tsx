@@ -10,7 +10,7 @@ import { useNow } from './screens/Market';
 
 const ROUTES: [string, string, string][] = [
   ['/', 'home', 'Market today'], ['/opportunities', 'opportunities', 'Opportunities'], ['/news', 'news', 'News'],
-  ['/pairs', 'pairs', 'Pairs'], ['/releases', 'releases', 'Releases'], ['/connect', 'connect', 'Connect venues'],
+  ['/pairs', 'pairs', 'Pairs'], ['/releases', 'releases', 'Releases'], ['/replay', 'replay', 'Replay'], ['/connect', 'connect', 'Connect venues'],
   ['/status', 'status', 'System status'],
 ];
 

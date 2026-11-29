@@ -231,16 +231,16 @@ export function StatusScreen() {
         </tbody></table></div></div>
       <div className="grid g2">
         <div className="card list"><div className="list-head"><h3>Speed: this page</h3><Chip>measured in your browser</Chip></div>
-          <table><thead><tr><th>Data</th><th>Last</th><th>p95</th><th>Server</th><th>Requests</th></tr></thead><tbody>
+          <div className="table-wrap"><table><thead><tr><th>Data</th><th>Last</th><th>p95</th><th>Server</th><th>Requests</th></tr></thead><tbody>
             {Object.entries(perf).sort().map(([k, v]) => <tr key={k}><td>{k}</td><td className="num">{v.ms.toFixed(0)} ms</td><td className="num">{v.p95 != null ? `${v.p95.toFixed(0)} ms` : '—'}</td><td className="num muted">{v.serverMs != null ? `${v.serverMs.toFixed(1)} ms` : '—'}</td><td className="num muted">{v.n}{v.errors ? ` (${v.errors} failed)` : ''}</td></tr>)}
             <tr><td>price tick age on arrival</td><td className="num">{p(tickAges, 0.5)?.toFixed(0) ?? '—'} ms</td><td className="num">{p(tickAges, 0.95)?.toFixed(0) ?? '—'} ms</td><td className="num muted">—</td><td className="num muted">{tickAges.length}</td></tr>
-          </tbody></table></div>
+          </tbody></table></div></div>
         <div className="card list"><div className="list-head"><h3>Speed: news service</h3><Chip>per headline</Chip></div>
-          <table><thead><tr><th>Stage</th><th>p50</th><th>p95</th><th>Count</th></tr></thead><tbody>
+          <div className="table-wrap"><table><thead><tr><th>Stage</th><th>p50</th><th>p95</th><th>Count</th></tr></thead><tbody>
             {Object.entries(timings).map(([k, v]) => <tr key={k}><td>{k.replace(/_/g, ' ')}</td><td className="num">{v.p50?.toFixed(1)} ms</td><td className="num">{v.p95?.toFixed(1)} ms</td><td className="num muted">{v.count}</td></tr>)}
             {!Object.keys(timings).length && <tr><td colSpan={4} className="muted">{metrics?.available === false ? 'News service metrics unavailable' : 'Loading…'}</td></tr>}
             {(ls?.hubs ? Object.values(ls.hubs) : []).map((h) => <tr key={h.name}><td>{h.name} price poll</td><td className="num">{h.last_latency_ms?.toFixed(0) ?? '—'} ms</td><td className="num muted">every {h.poll_interval_s ?? '—'} s</td><td className="num muted">{h.polls}{h.errors ? ` (${h.errors} errors)` : ''}</td></tr>)}
-          </tbody></table></div>
+          </tbody></table></div></div>
       </div>
       <div className="card"><h3>Data source</h3><p className="lead" style={{ marginBottom: 14 }}>Switching the source stops live recording, so it sits behind a confirmation.</p>
         <div className="tabs">{[['live', 'Live prices'], ['replay', 'Replay a recorded day'], ['synthetic', 'Practice data']].map(([m, t]) => <button key={m} className={`tab ${ls?.mode === m ? 'on' : ''}`} onClick={async () => {

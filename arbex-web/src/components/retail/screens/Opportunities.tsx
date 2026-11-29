@@ -201,7 +201,7 @@ export function OpportunitiesScreen() {
         <NewsVsGaps rows={rows} note={isLast ? `the gaps recorded on ${lastDay}` : 'the gaps shown on this screen (up to the last 8 hours)'} />
       </div>
       <div className="card list">
-        <div className="list-head"><h3>Latest opportunities</h3><div className="row"><Chip>Newest first</Chip><PriceStatusChip /></div></div>
+        <div className="list-head" style={{ flexWrap: 'wrap', gap: 8 }}><h3>Latest opportunities</h3><div className="row" style={{ flexWrap: 'wrap' }}><Chip>Newest first</Chip><PriceStatusChip /></div></div>
         <div className="table-wrap"><table><thead><tr><th>Time</th><th>Pair</th><th>Buy on</th><th>Sell on</th><th>Gap</th><th>Lasted</th><th>Confidence</th><th style={{ textAlign: 'right' }}>News effect</th></tr></thead><tbody>
           {latest.map((r) => (
             <tr key={r.id} onClick={() => set({ selectedOppId: r.id })} style={{ cursor: 'pointer' }}>
