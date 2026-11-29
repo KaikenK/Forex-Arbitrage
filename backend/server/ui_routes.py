@@ -204,8 +204,8 @@ class UIState:
         episode = self._durations.get(oid)
         return self._episodes.get(episode) if episode is not None else None
 
-    def hourly(self, pair: Optional[str]) -> List[Dict[str, Any]]:
-        today = datetime.now(UTC).strftime("%Y-%m-%d")
+    def hourly(self, pair: Optional[str], day: Optional[str] = None) -> List[Dict[str, Any]]:
+        today = day or datetime.now(UTC).strftime("%Y-%m-%d")
         merged: Dict[str, Dict[str, Any]] = {}
         for (p, hour), b in self._hourly.items():
             if not hour.startswith(today) or (pair and p != pair):
@@ -352,6 +352,25 @@ class UIState:
         return {"venue": venue, "bars": rows(bars), "by_venue": {v: rows(b) for v, b in sorted(candidates)}}
 
 
+def episode_durations(rows: Iterable[Dict[str, Any]], tolerance_ms: int) -> Dict[str, float]:
+    """Row id -> how long its gap lasted (last minus first detection of the same pair and direction,
+    no further apart than the tracker's tolerance). The fallback when the live tracker has no duration:
+    rows reloaded from disk after a restart, or a recorded day."""
+    open_by_key: Dict[tuple, Dict[str, Any]] = {}
+    out: Dict[str, float] = {}
+    for r in sorted(rows, key=lambda x: x.get("ts_ms") or 0):
+        key = (r.get("pair"), r.get("buy_venue"), r.get("sell_venue"))
+        ts = r.get("ts_ms")
+        ep = open_by_key.get(key)
+        if ep is None or ts - ep["end"] > tolerance_ms:
+            ep = open_by_key[key] = {"start": ts, "end": ts, "ids": []}
+        ep["end"] = ts
+        ep["ids"].append(r.get("id"))
+        for oid in ep["ids"]:
+            out[oid] = float(ep["end"] - ep["start"])
+    return out
+
+
 def compact_row(row: Dict[str, Any]) -> Dict[str, Any]:
     """The fields the dashboard draws, from a logged opportunity row (the row itself is untouched)."""
     applied = row.get("semantic_applied") or {}
@@ -440,6 +459,7 @@ def build_router(ctx: UIContext) -> APIRouter:
     calendar_cache: Dict[str, Any] = {"at": 0.0, "hours": None, "payload": None}
     news_cache: Dict[str, Any] = {"at": 0.0, "limit": None, "payload": None}
     ledger_cache: Dict[str, Any] = {"at": 0.0, "key": None, "episodes": []}
+    durations_cache: Dict[str, Any] = {"key": None, "map": {}}
     seeded: Dict[str, Any] = {"task": None}
     folder: Dict[str, Any] = {"task": None}
 
@@ -555,7 +575,13 @@ def build_router(ctx: UIContext) -> APIRouter:
             since = max(since, since_ms + 1)
         rows = [r for r in ctx.state.rows if r["ts_ms"] >= since and (want is None or r["pair"] == want)]
         rows = rows[-max(1, min(limit, 5000)):]
-        rows = [{**r, "lasted_ms": ctx.state.lasted_ms(r["id"])} for r in rows]
+        ring = ctx.state.rows
+        key = (len(ring), ring[-1]["id"] if ring else None)
+        if durations_cache.get("key") != key:
+            durations_cache.update(key=key, map=episode_durations(list(ring), ctx.episode_tolerance_ms))
+        fallback = durations_cache["map"]
+        rows = [{**r, "lasted_ms": (lambda v: v if v is not None else fallback.get(r["id"]))(ctx.state.lasted_ms(r["id"]))}
+                for r in rows]
         lasted = [r["lasted_ms"] for r in rows if r["lasted_ms"] is not None]
         gaps = [r["gap_pips"] for r in rows]
         summary = {
@@ -597,6 +623,7 @@ def build_router(ctx: UIContext) -> APIRouter:
 
     # -- a recorded day's hypothetical P&L (weekends and restarts: show the last trading session) --
     day_cache: Dict[str, Any] = {}
+    past_quotes: Dict[str, Any] = {}          # one recorded day's quotes, loaded on first use
 
     def _recorded_days() -> List[Dict[str, Any]]:
         root = ctx.recordings_root()
@@ -616,6 +643,50 @@ def build_router(ctx: UIContext) -> APIRouter:
         timer.header(response)
         return out
 
+    def _load_day(path: Path) -> Dict[str, Any]:
+        rows = []
+        with path.open("r", encoding="utf-8") as fh:
+            for line in fh:
+                try:
+                    rows.append(compact_row(json.loads(line)))
+                except (ValueError, TypeError, AttributeError):
+                    continue
+        rows.sort(key=lambda r: r["ts_ms"])
+        lasted = episode_durations(rows, ctx.episode_tolerance_ms)
+        for r in rows:
+            r["lasted_ms"] = lasted.get(r["id"])
+        return {"episodes": paper_ledger.build_episodes(rows, ctx.episode_tolerance_ms), "detections": len(rows), "rows": rows}
+
+    async def _day_payload(day: str) -> Optional[Dict[str, Any]]:
+        listed = {d["day"]: d for d in await asyncio.to_thread(_recorded_days)}
+        if day not in listed:
+            return None
+        key = (day, listed[day]["bytes"])
+        if day_cache.get("key") != key:
+            try:
+                day_cache.update(key=key, payload=await asyncio.to_thread(_load_day, ctx.recordings_root() / day / "opportunities.jsonl"))
+            except OSError:
+                day_cache.update(key=key, payload={"episodes": [], "detections": 0, "rows": []})
+        return day_cache["payload"]
+
+    @router.get("/opportunities/day/{day}")
+    async def opportunities_day(day: str, response: Response, limit: int = 6000) -> Dict[str, Any]:
+        """A recorded day's opportunity rows (newest `limit`) and hourly counts: the Opportunities screen
+        shows the last trading session when today has no gaps (weekends)."""
+        timer = _Timer()
+        payload = await _day_payload(day)
+        if payload is None:
+            timer.header(response)
+            return {"day": day, "available": False, "rows": [], "hourly": [], "count": 0}
+        rows = payload["rows"]
+        tmp = UIState()
+        for r in rows:
+            tmp._count(r)
+        out = {"day": day, "available": True, "rows": rows[-max(1, min(limit, 20000)):], "hourly": tmp.hourly(None, day=day),
+               "count": len(rows)}
+        timer.header(response)
+        return out
+
     @router.get("/ledger/day/{day}")
     async def ledger_day(day: str, response: Response) -> Dict[str, Any]:
         """Episodes for one recorded UTC day, from its opportunities.jsonl (only listed day names)."""
@@ -627,21 +698,12 @@ def build_router(ctx: UIContext) -> APIRouter:
         path = ctx.recordings_root() / day / "opportunities.jsonl"
         key = (day, listed[day]["bytes"])
         if day_cache.get("key") != key:
-            def _load() -> Dict[str, Any]:
-                rows = []
-                with path.open("r", encoding="utf-8") as fh:
-                    for line in fh:
-                        try:
-                            rows.append(compact_row(json.loads(line)))
-                        except (ValueError, TypeError, AttributeError):
-                            continue
-                rows.sort(key=lambda r: r["ts_ms"])
-                return {"episodes": paper_ledger.build_episodes(rows, ctx.episode_tolerance_ms), "detections": len(rows)}
             try:
-                day_cache.update(key=key, payload=await asyncio.to_thread(_load))
+                day_cache.update(key=key, payload=await asyncio.to_thread(_load_day, path))
             except OSError:
-                day_cache.update(key=key, payload={"episodes": [], "detections": 0})
-        out = {"day": day, "available": True, **day_cache["payload"]}
+                day_cache.update(key=key, payload={"episodes": [], "detections": 0, "rows": []})
+        payload = day_cache["payload"]
+        out = {"day": day, "available": True, "episodes": payload["episodes"], "detections": payload["detections"]}
         timer.header(response)
         return out
 
@@ -675,15 +737,28 @@ def build_router(ctx: UIContext) -> APIRouter:
 
     # -- both venues' quotes around a moment --------------------------------------------------------
     @router.get("/quotes/{symbol:path}")
-    async def quotes(symbol: str, response: Response, from_ms: int, to_ms: int) -> Dict[str, Any]:
+    async def quotes(symbol: str, response: Response, from_ms: int, to_ms: int, day: Optional[str] = None) -> Dict[str, Any]:
         """Bid/ask of every venue for one pair between two times (at most 15 minutes), from today's
-        recording and the live tick buffers, so any gap on screen can show its two prices crossing."""
+        recording and the live tick buffers, so any gap on screen can show its two prices crossing.
+        With `day` (a listed recorded day), from that day's recording instead."""
         timer = _Timer()
-        await _ensure_started()
-        ctx.state.fold_ticks(ctx.tick_buffers())
         sym = symbol.replace("/", "").upper()
         to_ms = max(to_ms, from_ms)
         from_ms = max(from_ms, to_ms - 15 * 60_000)
+        if day:
+            listed = {d["day"] for d in await asyncio.to_thread(_recorded_days)}
+            series = []
+            if day in listed:
+                if past_quotes.get("day") != day:
+                    past = UIState()
+                    await asyncio.to_thread(past.seed_bars, ctx.recordings_root() / day / "spot.jsonl")
+                    past_quotes.update(day=day, state=past)
+                series = past_quotes["state"].quotes(sym, from_ms, to_ms)
+            out = {"symbol": sym, "pair": pair_name(sym), "day": day, "series": series}
+            timer.header(response)
+            return out
+        await _ensure_started()
+        ctx.state.fold_ticks(ctx.tick_buffers())
         out = {"symbol": sym, "pair": pair_name(sym), "series": ctx.state.quotes(sym, from_ms, to_ms)}
         timer.header(response)
         return out

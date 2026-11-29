@@ -104,7 +104,8 @@ def test_opportunities_rows_hourly_and_lasted():
     assert sum(h["count"] for h in body["hourly"]) == 10
     lasted = {r["id"]: r["lasted_ms"] for r in body["rows"]}
     assert lasted[rows[0]["id"]] == lasted[rows[1]["id"]] == lasted[rows[2]["id"]] == 2800
-    assert lasted[rows[3]["id"]] is None
+    # no tracker data for row 3: its duration comes from the gap episode (ten rows 1 s apart = one 9 s gap)
+    assert lasted[rows[3]["id"]] == 9000
     assert client.get("/ui/opportunities?pair=USD/JPY").json()["summary"]["count"] == 0
     newest = max(r["timestamp_ms"] for r in rows)
     # rows are 1 s apart: the newest three are within 2.5 s of the newest
@@ -241,3 +242,27 @@ def test_seed_waits_for_the_recording(tmp_path):
                                           "recv_ts_ms": now - k * 1000}) for k in range(300, 0, -1)), encoding="utf-8")
     rec["path"] = spot
     assert len(c.get("/ui/bars/EURUSD?minutes=60").json()["bars"]) >= 5       # seeded once it exists
+
+
+def test_recorded_day_rows_hourly_and_quotes(tmp_path):
+    day = tmp_path / "2026-11-26"
+    day.mkdir()
+    t0 = 1_795_699_286_712
+    (day / "opportunities.jsonl").write_text("\n".join(json.dumps({**_row(i, ts=t0 + i * 1400), "id": f"d{i}"})
+                                                       for i in range(3)) + "\n", encoding="utf-8")
+    (day / "spot.jsonl").write_text("\n".join(json.dumps({"symbol": "EURUSD", "provider": v, "bid": b, "ask": b + 0.0002,
+                                                          "recv_ts_ms": t0 + k * 1000})
+                                              for k in range(-30, 30) for v, b in (("kraken", 1.0840), ("truefx", 1.0843))),
+                                    encoding="utf-8")
+    ctx = ui_routes.UIContext(state=ui_routes.UIState(), symbols=lambda: [], last_ticks=lambda: {}, legs=lambda: [],
+                              feed_status=lambda: {}, tick_buffers=lambda: {}, currency_bias=None, bridge=None,
+                              pairs=lambda: [], recordings_root=lambda: tmp_path)
+    app = FastAPI()
+    app.include_router(ui_routes.build_router(ctx))
+    c = TestClient(app)
+    body = c.get("/ui/opportunities/day/2026-11-26").json()
+    assert body["count"] == 3 and [r["lasted_ms"] for r in body["rows"]] == [2800.0, 2800.0, 2800.0]
+    assert sum(h["count"] for h in body["hourly"]) == 3
+    q = c.get(f"/ui/quotes/EURUSD?from_ms={t0 - 5000}&to_ms={t0 + 5000}&day=2026-11-26").json()
+    assert {s["venue"] for s in q["series"]} == {"kraken", "truefx"} and len(q["series"][0]["points"]) == 12
+    assert c.get("/ui/opportunities/day/2026-01-01").json()["available"] is False
