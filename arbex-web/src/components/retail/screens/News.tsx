@@ -5,6 +5,7 @@ import { useRetail } from '@/lib/retail/store';
 import { symOf, type NewsItem } from '@/lib/retail/api';
 import { MomentChart, PulseBars } from '../charts';
 import { ArticleRowCompact } from './shared';
+import { ReactionTable } from './Reaction';
 import { CCY_NAME, Chip, GLOSS, Icon, Term, ago, hhmm, levelName, levelTone, minutesText } from '../ui';
 import { useNow } from './Market';
 
@@ -76,6 +77,9 @@ function Panel({ a }: { a: NewsItem | undefined }) {
       {firstPair && a.received_ms && <div className="sec"><p className="label-up">What {firstPair} did</p>
         <MomentChart bars={bars?.bars || []} markMs={a.received_ms} markLabel={`${hhmm(a.received_ms)} Arbex received it`} firstMs={relMs ?? a.published_ms} firstLabel={relMs ? `${hhmm(relMs)} release` : a.published_ms ? `${hhmm(a.published_ms)} published` : undefined} firstTone={relMs ? 'release' : 'busy'} />
         <p className="small" style={{ marginTop: 8 }}>The shaded stretch is the time between {relMs ? 'the release' : 'publication'} and Arbex receiving the article. Moves usually happen early in that stretch; news explains moves, it rarely gets there first.</p></div>}
+      {firstPair && (relMs ?? a.published_ms ?? a.received_ms) && <div className="sec"><p className="label-up">What {firstPair} actually did</p>
+        <ReactionTable pair={firstPair} anchorMs={(relMs ?? a.published_ms ?? a.received_ms)!} what={relMs ? 'the release' : a.published_ms ? 'publication' : 'arrival'} />
+        <p className="small muted" style={{ marginTop: 8 }}>Measured from the prices Arbex recorded, not predicted. “Normal” is the typical move over the same number of minutes today.</p></div>}
       <div className="sec"><p className="label-up">Effect on opportunities</p>
         {effect && effect.pen > 0 ? <div className="effect"><div className="big num">−{Math.round(effect.avg * 100)}</div><div><b style={{ fontSize: 13 }}>Average confidence points taken off</b><div className="small" style={{ color: 'var(--text-2)' }}>{effect.pen} of {effect.n} gaps on {a.relevant_pairs.join(', ')} in the hour after this headline were trusted less because news was busy.</div></div></div>
           : <div className="effect" style={{ background: 'var(--calm-soft)' }}><div className="big num" style={{ color: 'var(--calm)' }}>0</div><div className="small" style={{ color: 'var(--text-2)' }}><b style={{ color: 'var(--text)', fontSize: 13 }}>No change so far</b><br />{effect && effect.n ? `${effect.n} gaps since, none lowered for news.` : 'No price gaps on these pairs since this headline.'}</div></div>}

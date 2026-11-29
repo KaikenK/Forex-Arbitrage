@@ -8,6 +8,9 @@ import { useInterest } from '@/lib/retail/live';
 import { PairChart, ReactionSpeed } from '../charts';
 import { Chip, GLOSS, Icon, Term, ago, hhmm, levelName, levelRank, levelTone, minutesText } from '../ui';
 import { impactLabel } from './shared';
+import { bpsText, useReaction } from './Reaction';
+import { pairForCurrency } from '@/lib/retail/reaction';
+import type { CalRelease, NewsItem } from '@/lib/retail/api';
 import { pairSentence, useNow } from './Market';
 
 const PAIRS = ['EUR/USD', 'GBP/USD', 'USD/JPY', 'USD/CHF'];
@@ -69,6 +72,37 @@ export function PairsScreen() {
 }
 
 // ------------------------------------------------------------------------------------------------
+function RecentReleaseRow({ r, news }: { r: CalRelease; news: NewsItem[] }) {
+  const ms = Date.parse(r.utc);
+  const pair = pairForCurrency(r.currency);
+  const rows = useReaction(pair || undefined, ms);
+  // the actual figure, when a headline about this release was matched by the release model
+  const matched = news.find((a) => a.release && a.release.release_currency === r.currency && a.release.release_utc && Math.abs(Date.parse(a.release.release_utc) - ms) < 60_000);
+  const cell = (m: number) => { const x = rows?.find((y) => y.minutes === m); return x?.pending ? 'running' : x?.moveBps != null ? `${bpsText(x.moveBps)}${x.ratio != null ? ` · ${x.ratio.toFixed(1)}×` : ''}` : '—'; };
+  return (
+    <tr><td className="num">{hhmm(ms)}</td><td><div className="row"><Chip>{r.currency}</Chip><b style={{ fontWeight: 500 }}>{r.event}</b></div></td>
+      <td className="num hide-sm">{r.forecast || '—'}</td><td className="num hide-sm">{matched?.release?.actual != null ? String(matched.release.actual) : '—'}</td>
+      <td className="num hide-sm">{matched?.release?.standardized_surprise != null ? `${matched.release.standardized_surprise > 0 ? '+' : ''}${matched.release.standardized_surprise.toFixed(1)}σ` : '—'}</td>
+      <td>{pair || '—'}</td><td className="num" style={{ textAlign: 'right' }}>{cell(1)}</td><td className="num" style={{ textAlign: 'right' }}>{cell(15)}</td></tr>
+  );
+}
+
+function RecentReleases() {
+  const cal = useRetail((s) => s.calendar);
+  const news = useRetail((s) => s.news?.items);
+  const now = useNow(30_000);
+  const recent = useMemo(() => (cal?.releases || []).filter((r) => r.impact?.toLowerCase().startsWith('high') && Date.parse(r.utc) <= now && now - Date.parse(r.utc) < 72 * 3_600_000 && pairForCurrency(r.currency))
+    .sort((a, b) => Date.parse(b.utc) - Date.parse(a.utc)).slice(0, 15), [cal, now]);
+  return (
+    <div className="card list"><div className="list-head"><h3>Recent releases: what the price did</h3><Chip>measured, not predicted</Chip></div>
+      <div className="table-wrap"><table><thead><tr><th>Time</th><th>Release</th><th className="hide-sm">Expected</th><th className="hide-sm">Actual</th><th className="hide-sm"><Term word="Surprise" def={GLOSS.surprise} /></th><th>Pair</th><th style={{ textAlign: 'right' }}>1 min after</th><th style={{ textAlign: 'right' }}>15 min after</th></tr></thead><tbody>
+        {recent.map((r) => <RecentReleaseRow key={`${r.utc}${r.event}`} r={r} news={news || []} />)}
+        {!recent.length && <tr><td colSpan={8} className="muted">No high-impact release for these currencies in the last three days of this week’s calendar.</td></tr>}
+      </tbody></table></div>
+      <p className="small muted" style={{ padding: '0 16px 12px', margin: 0 }}>Moves are measured from the one-minute prices Arbex recorded (× = times a normal move over the same minutes). “Actual” and “Surprise” appear when Arbex matched a headline carrying the number.</p></div>
+  );
+}
+
 export function ReleasesScreen() {
   const cal = useRetail((s) => s.calendar);
   const now = useNow(15_000);
@@ -93,6 +127,7 @@ export function ReleasesScreen() {
           })}
           {!upcoming.length && <tr><td colSpan={6} className="muted">{cal ? cal.detail || 'No releases in the calendar for the rest of the week.' : 'Loading the calendar…'}</td></tr>}
         </tbody></table></div></div>
+      <RecentReleases />
       <div className="grid g2">
         <div className="card"><h3>How fast do prices react?</h3><p className="lead" style={{ marginBottom: 12 }}>Average move after US releases, 2018–2025 (Arbex research). The whole move happens in the first minute, then holds for two hours.</p>
           <ReactionSpeed /><div className="note">That is why an article written 20 minutes after a release cannot tell you where the price goes next: the reaction is already in the price.</div></div>

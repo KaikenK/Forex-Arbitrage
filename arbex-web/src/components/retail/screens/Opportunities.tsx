@@ -36,6 +36,29 @@ function Waterfall({ r }: { r: OppRow }) {
   );
 }
 
+/** Measured: how gaps behaved inside release windows and busy news, against the rest (rows in memory). */
+function NewsVsGaps({ rows }: { rows: OppRow[] }) {
+  const m = useMemo(() => {
+    const inRel = rows.filter((r) => r.release_proximity != null), outRel = rows.filter((r) => r.release_proximity == null);
+    const busy = rows.filter((r) => (r.risk_ratio ?? 0) >= 1.5), calm = rows.filter((r) => r.risk_ratio != null && r.risk_ratio < 1.5);
+    const med = (xs: OppRow[]) => median(xs.map((r) => r.gap_pips));
+    return { inRel, outRel, busy, calm, medIn: med(inRel), medOut: med(outRel), medBusy: med(busy), medCalm: med(calm), learning: rows.length > 0 && rows.every((r) => r.risk_ratio == null) };
+  }, [rows]);
+  const line = (tone: 'release' | 'busy', title: string, a: OppRow[], b: OppRow[], ma: number | null, mb: number | null, aName: string, bName: string, empty: string) => (
+    <div className="row" style={{ alignItems: 'flex-start', gap: 10, marginBottom: 14 }}><Chip tone={tone}>{tone === 'release' ? 'Release' : 'News'}</Chip><div><b style={{ fontSize: 13 }}>{title}</b>
+      <div className="small" style={{ color: 'var(--text-2)' }}>{a.length && b.length
+        ? `${a.length.toLocaleString()} gaps ${aName} (typical ${ma?.toFixed(2)} pips) against ${b.length.toLocaleString()} ${bName} (typical ${mb?.toFixed(2)} pips).`
+        : empty}</div></div></div>
+  );
+  return (
+    <div className="card"><h3 style={{ marginBottom: 14 }}>What the news did to the gaps</h3>
+      {line('release', 'Around big releases', m.inRel, m.outRel, m.medIn, m.medOut, 'within 15 min before to 10 min after a high-impact release', 'at other times', 'No gaps inside a release window yet (15 min before to 10 min after a high-impact release).')}
+      {line('busy', 'Busy news against calm news', m.busy, m.calm, m.medBusy, m.medCalm, 'while news ran at 1.5× normal or more', 'while it was calmer', m.learning ? 'Arbex is still learning what normal news looks like for these pairs, so busy and calm periods cannot be told apart yet.' : 'Not enough gaps in both busy and calm periods yet to compare.')}
+      <p className="small muted" style={{ margin: 0 }}>Measured on the gaps shown on this screen (up to the last 8 hours). Arbex trusts gaps a little less in these periods; the numbers show whether that was warranted.</p>
+    </div>
+  );
+}
+
 export function OpportunitiesScreen() {
   const oppPair = useRetail((s) => s.oppPair);
   const all = useRetail((s) => s.opps);
@@ -133,12 +156,7 @@ export function OpportunitiesScreen() {
       </div>
       <div className="grid split-420">
         <div className="card"><h3>Opportunities per hour</h3><p className="lead" style={{ marginBottom: 12 }}>Coloured by the share Arbex trusted less because of news (blue: few, orange: some, red: most).</p><HourlyBars hourly={hourlyForPair} /></div>
-        <div className="card"><h3 style={{ marginBottom: 14 }}>What this shows</h3>
-          <div className="row" style={{ alignItems: 'flex-start', gap: 10, marginBottom: 14 }}><Chip tone="busy">News</Chip><div><b style={{ fontSize: 13 }}>Busy news, shorter-lived gaps?</b><div className="small" style={{ color: 'var(--text-2)' }}>
-            {stats.busyLast != null && stats.calmLast != null ? `In busy news ${pct(stats.busyLast)} of gaps lasted over a second, against ${pct(stats.calmLast)} when news was calm.` : `Not enough gaps yet to compare busy and calm news (${stats.busyN} in busy periods so far).`}</div></div></div>
-          <div className="row" style={{ alignItems: 'flex-start', gap: 10, marginBottom: 14 }}><Chip tone="release">Release</Chip><div><b style={{ fontSize: 13 }}>Releases create bursts of gaps</b><div className="small" style={{ color: 'var(--text-2)' }}>Prices jump in the first minute after a big release, so gaps cluster there and close fast.</div></div></div>
-          <div className="row" style={{ alignItems: 'flex-start', gap: 10 }}><Chip tone="accent">Arbex</Chip><div><b style={{ fontSize: 13 }}>Confidence reflects that</b><div className="small" style={{ color: 'var(--text-2)' }}>Arbex lowers confidence in busy periods, so the steadier gaps rise to the top.</div></div></div>
-        </div>
+        <NewsVsGaps rows={rows} />
       </div>
       <div className="card list">
         <div className="list-head"><h3>Latest opportunities</h3><div className="row"><Chip>Newest first</Chip><PriceStatusChip /></div></div>

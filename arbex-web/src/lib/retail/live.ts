@@ -58,9 +58,9 @@ function jobs(): Job[] {
       },
     },
     { name: 'news', every: 5000, path: () => '/ui/news?limit=120', apply: (d) => st().set({ news: d as NewsResp }) },
-    { name: 'calendar', every: 300_000, path: () => '/ui/calendar?hours=168', apply: (d) => st().set({ calendar: d as CalendarResp }) },
+    { name: 'calendar', every: 300_000, path: () => '/ui/calendar?hours=168&past_hours=72', apply: (d) => st().set({ calendar: d as CalendarResp }) },
     ...SYMBOLS.map((sym): Job => ({
-      name: `bars:${sym}`, every: 60_000, path: () => `/ui/bars/${sym}?minutes=480`,
+      name: `bars:${sym}`, every: 60_000, path: () => `/ui/bars/${sym}?minutes=1440`,
       apply: (d) => st().set({ bars: { ...st().bars, [sym]: d as BarsResp } }),
     })),
     { name: 'live_status', every: 3000, when: () => (interest.get('status') || 0) > 0, path: () => '/live/status', apply: (d) => st().set({ liveStatus: d as Record<string, unknown> }) },
