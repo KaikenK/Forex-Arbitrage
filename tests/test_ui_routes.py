@@ -111,6 +111,24 @@ def test_opportunities_rows_hourly_and_lasted():
     assert client.get(f"/ui/opportunities?since_ms={newest - 2500}").json()["summary"]["count"] == 3
 
 
+def test_ledger_route_and_snapshot_health():
+    import pytest
+
+    t0 = int(time.time() * 1000) - 60_000
+    rows = [{**_row(i, ts=t0 + i * 1400), "id": f"g{i}"} for i in range(3)]       # one gap on three polls
+    rows.append({**_row(9, ts=t0 + 30_000), "id": "g9"})                           # a second gap
+    client, _ = _client(rows=rows)
+    body = client.get("/ui/ledger").json()
+    assert [e["detections"] for e in body["episodes"]] == [3, 1] and body["detections"] == 4
+    ep = body["episodes"][0]
+    assert ep["full_diff_pips"] == pytest.approx(0.9) and ep["gross_usd_per_unit"] == pytest.approx(0.00009)
+    assert body["defaults"]["kraken_fee"] == 0.002
+    assert [e["id"] for e in client.get(f"/ui/ledger?since_ms={t0 + 10_000}").json()["episodes"]] == ["g9"]
+    snap = client.get("/ui/snapshot").json()
+    assert snap["prices"] == {"healthy": 1, "total": 1}
+    assert snap["news_service"] == {"status": None, "age_s": None}
+
+
 def test_prices_history_per_venue():
     client, _ = _client()
     body = client.get("/ui/prices/EUR%2FUSD?seconds=30").json()

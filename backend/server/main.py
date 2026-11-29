@@ -1081,6 +1081,21 @@ def _ui_spot_file() -> Optional[Path]:
     return Path(session_dir) / "spot.jsonl" if session_dir else None
 
 
+def _ui_opportunities_file() -> Optional[Path]:
+    spot = _ui_spot_file()
+    return spot.with_name("opportunities.jsonl") if spot else None
+
+
+def _ui_news_health() -> Dict[str, Any]:
+    return {"status": currency_bias_client.status, "age_s": currency_bias_client.age_seconds()}
+
+
+def _ui_episode_tolerance_ms() -> int:
+    """The persistence tracker's gap tolerance for the live poll interval: one gap = one hypothetical trade."""
+    from backend.core.arbitrage.opportunity_tracker import tracker_config_for_poll_interval
+    return int(tracker_config_for_poll_interval(float(os.environ.get("ARBEX_SPOT_POLL_INTERVAL", "1.0"))).gap_tolerance_ms)
+
+
 app.include_router(ui_routes.build_router(ui_routes.UIContext(
     state=ui_state,
     symbols=lambda: list(DEFAULT_SYMBOLS),
@@ -1093,6 +1108,9 @@ app.include_router(ui_routes.build_router(ui_routes.UIContext(
     pairs=lambda: sorted(_sentiment_pair_allowlist),
     spot_file=_ui_spot_file,
     to_pips=to_pips,
+    opportunities_file=_ui_opportunities_file,
+    news_health=_ui_news_health,
+    episode_tolerance_ms=_ui_episode_tolerance_ms(),
 )))
 
 

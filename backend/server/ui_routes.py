@@ -29,6 +29,8 @@ from typing import Any, Awaitable, Callable, Deque, Dict, Iterable, List, Option
 
 from fastapi import APIRouter, Response
 
+from backend.server import paper_ledger
+
 UTC = timezone.utc
 CURRENCIES = ("USD", "EUR", "GBP", "JPY", "CHF", "INR")
 BUSY_RATIO = 1.5           # news at 1.5x normal or more counts as busy (matches the risk channel's ramp)
@@ -96,6 +98,39 @@ class UIState:
     def observe_row(self, row: Dict[str, Any]) -> None:
         compact = compact_row(row)
         self.rows.append(compact)
+        self._count(compact)
+
+    def seed_rows(self, opportunities_file: Optional[Path], max_rows: int = 500_000) -> int:
+        """Today's recorded opportunities, so a restart does not empty the screens or the ledger.
+
+        Only rows older than the first one already in memory are added (live rows may have arrived
+        before this ran), in front of them, so the ring stays in time order."""
+        if opportunities_file is None or not opportunities_file.is_file():
+            return 0
+        first_live = self.rows[0]["ts_ms"] if self.rows else None
+        seeded: List[Dict[str, Any]] = []
+        try:
+            with opportunities_file.open("r", encoding="utf-8") as fh:
+                for n, line in enumerate(fh):
+                    if n >= max_rows:
+                        break
+                    try:
+                        compact = compact_row(json.loads(line))
+                    except (ValueError, TypeError, AttributeError):
+                        continue
+                    if first_live is None or compact["ts_ms"] < first_live:
+                        seeded.append(compact)
+        except OSError:
+            return 0
+        seeded.sort(key=lambda r: r["ts_ms"])
+        live = list(self.rows)
+        self.rows.clear()
+        self.rows.extend((seeded + live)[-(self.rows.maxlen or len(seeded) + len(live)):])
+        for compact in seeded:
+            self._count(compact)
+        return len(seeded)
+
+    def _count(self, compact: Dict[str, Any]) -> None:
         hour = datetime.fromtimestamp(compact["ts_ms"] / 1000, UTC).strftime("%Y-%m-%dT%H:00Z")
         bucket = self._hourly.setdefault((compact["pair"], hour), {"count": 0, "penalised": 0, "gaps": []})
         bucket["count"] += 1
@@ -273,15 +308,32 @@ def compact_row(row: Dict[str, Any]) -> Dict[str, Any]:
     symbol = (row.get("symbols") or [""])[0]
     final = _f(row.get("confidence_score")) or 0.0
     raw = _f(row.get("raw_confidence_score"))
+    pair = pair_name(symbol)
+    buy, sell = _f(row.get("buy_price")), _f(row.get("sell_price"))
+    gap = _f(row.get("estimated_profit_pips")) or 0.0
+    # The detector reports the gap net of the venues' usual offset, while the prices are the raw
+    # quotes; the full difference = usual offset + detected gap, so the shown prices add up.
+    full = round((sell - buy) / paper_ledger.pip_size(pair), 4) if (buy is not None and sell is not None) else None
+    status = snapshot.get("currency_bias_status") if isinstance(snapshot, dict) else None
+    age = _f(snapshot.get("currency_bias_age_seconds")) if isinstance(snapshot, dict) else None
+    if risk.get("reason") == "no currency-bias data" or status not in (None, "live") or (age is not None and age > 300):
+        news_state = "unavailable"        # the news service was down: "no deduction" is not "news calm"
+    elif inputs.get("risk_ratio") is None:
+        news_state = "learning"
+    else:
+        news_state = "ok"
     return {
         "id": row.get("id"),
         "ts_ms": int(row.get("timestamp_ms") or time.time() * 1000),
-        "pair": pair_name(symbol),
+        "pair": pair,
         "buy_venue": venue_of(row.get("buy_source", "")),
         "sell_venue": venue_of(row.get("sell_source", "")),
-        "buy_price": _f(row.get("buy_price")),
-        "sell_price": _f(row.get("sell_price")),
-        "gap_pips": _f(row.get("estimated_profit_pips")) or 0.0,
+        "buy_price": buy,
+        "sell_price": sell,
+        "gap_pips": gap,
+        "full_diff_pips": full,
+        "usual_gap_pips": round(full - gap, 4) if full is not None else None,
+        "news_state": news_state,
         "confidence": final,
         "raw_confidence": raw if raw is not None else final,
         "risk_penalty": _f(applied.get("risk_penalty")) or 0.0,
@@ -314,6 +366,10 @@ class UIContext:
     pairs: Callable[[], Iterable[str]]
     spot_file: Callable[[], Optional[Path]] = lambda: None
     to_pips: Callable[[float, str], float] = lambda diff, symbol: diff * (100 if symbol.endswith("JPY") else 10000)
+    opportunities_file: Callable[[], Optional[Path]] = lambda: None
+    # {"status": "live" | "unavailable" | "never_fetched" | ..., "age_s": seconds since the last good fetch}
+    news_health: Callable[[], Dict[str, Any]] = lambda: {}
+    episode_tolerance_ms: int = paper_ledger.DEFAULT_TOLERANCE_MS
 
 
 class _Timer:
@@ -329,7 +385,8 @@ def build_router(ctx: UIContext) -> APIRouter:
     router = APIRouter(prefix="/ui", tags=["retail-ui"])
     calendar_cache: Dict[str, Any] = {"at": 0.0, "hours": None, "payload": None}
     news_cache: Dict[str, Any] = {"at": 0.0, "limit": None, "payload": None}
-    seeded = {"done": False}
+    ledger_cache: Dict[str, Any] = {"at": 0.0, "key": None, "episodes": []}
+    seeded: Dict[str, Any] = {"task": None}
     folder: Dict[str, Any] = {"task": None}
 
     async def _fold_forever() -> None:
@@ -340,13 +397,21 @@ def build_router(ctx: UIContext) -> APIRouter:
                 pass
             await asyncio.sleep(FOLD_EVERY_S)
 
-    async def _ensure_started() -> None:
-        """First /ui request: seed from today's recording, then keep folding ticks into bars."""
-        if not seeded["done"]:
-            seeded["done"] = True
+    async def _seed() -> None:
+        try:
             spot = ctx.spot_file()
             await asyncio.to_thread(ctx.state.seed_day_open, spot)
             await asyncio.to_thread(ctx.state.seed_bars, spot)
+            await asyncio.to_thread(ctx.state.seed_rows, ctx.opportunities_file())
+        except Exception:          # display only: an unreadable recording just means no history
+            pass
+
+    async def _ensure_started() -> None:
+        """First /ui request: seed from today's recording (every caller waits for the same seed, so
+        the first incremental fetch cannot miss the reloaded rows), then keep folding ticks into bars."""
+        if seeded.get("task") is None:
+            seeded["task"] = asyncio.create_task(_seed())
+        await asyncio.shield(seeded["task"])
         if folder["task"] is None or folder["task"].done():
             folder["task"] = asyncio.create_task(_fold_forever())
 
@@ -399,10 +464,18 @@ def build_router(ctx: UIContext) -> APIRouter:
         best = max(recent, key=lambda r: (r["confidence"], r["gap_pips"]), default=None)
         if best is not None:
             best = {**best, "lasted_ms": ctx.state.lasted_ms(best["id"])}
+        try:
+            health = ctx.news_health() or {}
+        except Exception:
+            health = {}
         out = {
             "as_of": now_ms, "feed": ctx.feed_status(), "pairs": pairs, "best_opportunity": best,
             "next_release": next_release, "news_status": (bias or {}).get("status"),
             "opportunities_today": sum(h["count"] for h in ctx.state.hourly(None)),
+            # what the status chips show: real health, never a fixed "Live"
+            "prices": {"healthy": sum(1 for leg in legs if leg.get("healthy")), "total": len(legs)},
+            "news_service": {"status": health.get("status"),
+                             "age_s": round(health["age_s"], 1) if health.get("age_s") is not None else None},
         }
         timer.header(response)
         return out
@@ -413,6 +486,7 @@ def build_router(ctx: UIContext) -> APIRouter:
                             minutes: int = 480, since_ms: Optional[int] = None) -> Dict[str, Any]:
         """All rows in the window, or with `since_ms` only the rows newer than that (incremental)."""
         timer = _Timer()
+        await _ensure_started()
         want = pair_name(pair) if pair and pair.lower() != "all" else None
         since = int(time.time() * 1000) - max(1, minutes) * 60_000
         if since_ms is not None:
@@ -430,6 +504,32 @@ def build_router(ctx: UIContext) -> APIRouter:
             "share_busy_news": round(sum(1 for r in rows if (r["risk_ratio"] or 0) >= BUSY_RATIO) / len(rows), 3) if rows else None,
         }
         out = {"pair": want or "all", "rows": rows, "hourly": ctx.state.hourly(want), "summary": summary}
+        timer.header(response)
+        return out
+
+    # -- hypothetical P&L ---------------------------------------------------------------------------
+    @router.get("/ledger")
+    async def ledger(response: Response, minutes: int = 1440, since_ms: Optional[int] = None) -> Dict[str, Any]:
+        """One hypothetical trade per gap episode (paper_ledger), per-unit values; fees are applied in
+        the browser. With `since_ms`, only episodes still open or started after it (incremental)."""
+        timer = _Timer()
+        await _ensure_started()
+        rows = ctx.state.rows
+        key = (len(rows), rows[-1]["id"] if rows else None)
+        if ledger_cache["key"] != key or time.time() - ledger_cache["at"] > 5.0:
+            episodes = await asyncio.to_thread(paper_ledger.build_episodes, list(rows), ctx.episode_tolerance_ms)
+            ledger_cache.update(at=time.time(), key=key, episodes=episodes)
+        now_ms = int(time.time() * 1000)
+        since = now_ms - max(1, min(minutes, 2880)) * 60_000
+        episodes = [e for e in ledger_cache["episodes"] if e["start_ms"] >= since]
+        if since_ms is not None:
+            episodes = [e for e in episodes if e["end_ms"] > since_ms]
+        out = {
+            "as_of": now_ms, "episodes": episodes, "tolerance_ms": ctx.episode_tolerance_ms,
+            "defaults": {"notional": 100_000, "kraken_fee": paper_ledger.KRAKEN_TAKER_FEE,
+                         "other_fee": paper_ledger.DEFAULT_OTHER_FEE},
+            "detections": sum(1 for r in rows if r["ts_ms"] >= since),
+        }
         timer.header(response)
         return out
 
@@ -499,8 +599,9 @@ def build_router(ctx: UIContext) -> APIRouter:
                      for p, v in ((bias or {}).get("pairs") or {}).items()}
         items = await asyncio.to_thread(_merged_news, ctx, max(10, min(limit, 300)), baselines)
         now_ms = int(time.time() * 1000)
-        stamps = [it["received_ms"] for it in items if it.get("received_ms")]
-        pulse = [0] * 24      # headlines per 5 minutes over the last 2 hours, oldest first
+        # FX headlines only: most of the feed is general business news (about 4 in 5 items)
+        stamps = [it["received_ms"] for it in items if it.get("received_ms") and it.get("level") != "not_fx"]
+        pulse = [0] * 24      # FX headlines per 5 minutes over the last 2 hours, oldest first
         for ts in stamps:
             age = now_ms - ts
             if 0 <= age < 7_200_000:
