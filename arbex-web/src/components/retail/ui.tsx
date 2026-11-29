@@ -36,11 +36,11 @@ export function Chip({ tone = '', children, plain }: { tone?: Tone; children: Re
 export const GLOSS = {
   pip: 'The smallest usual price step. For EUR/USD that is 0.0001; for USD/JPY it is 0.01.',
   bps: 'Basis point: one hundredth of one percent (0.01%). 10 bps on EUR/USD is about 11 pips.',
-  gap: 'When one venue will buy for more than another will sell for. Gaps usually last under a second.',
+  gap: 'How far one venue’s sell price is above another’s buy price, beyond the usual offset between those two venues. Gaps usually last a second or two.',
   release: 'A scheduled economic number, like inflation or jobs. Prices react within about a minute.',
   confidence: 'How much Arbex trusts a price gap to still be there when you act. It goes down when news is busy or a quote is old.',
   surprise: 'How far the released number was from what forecasters expected, measured in typical misses (σ).',
-  normal: 'How big a move the news usually points to for this pair, based on the last 24 hours.',
+  normal: 'How big a move the news usually points to for this pair, based on the last 7 days of headlines about it.',
 };
 export function Term({ word, def }: { word: string; def: string }) {
   return <span className="term" data-def={def}>{word}</span>;

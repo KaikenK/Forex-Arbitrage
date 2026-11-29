@@ -1,6 +1,6 @@
 // Plain-SVG charts for the retail screens (no chart library: nothing extra to download, instant paint).
 // All colours are CSS variables, so light and dark themes switch without re-rendering.
-import { memo, type ReactNode } from 'react';
+import { memo, useState, type PointerEvent, type ReactNode } from 'react';
 import type { OppRow, Hourly } from '@/lib/retail/api';
 import type { Quote } from '@/lib/retail/store';
 import { hhmm } from './ui';
@@ -8,6 +8,104 @@ import { hhmm } from './ui';
 const svgProps = (w: number, h: number) => ({ viewBox: `0 0 ${w} ${h}`, width: '100%', style: { display: 'block', overflow: 'visible' as const }, role: 'img' });
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const toneVar = (t: string) => `var(--${t})`;
+
+// ------------------------------------------------------------------------------------------------
+// Crosshair: plus cursor, snaps to the nearest data point, shows its time and values. Works on touch
+// (a tap moves it). Charts pass their own pixel positions; the hook only tracks the pointer.
+
+/** Pointer x in the chart's viewBox units, or null when the pointer is outside. */
+export function useHoverX(viewW: number) {
+  const [hx, setHx] = useState<number | null>(null);
+  const move = (e: PointerEvent<SVGSVGElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    if (r.width > 0) setHx(((e.clientX - r.left) / r.width) * viewW);
+  };
+  return [hx, { onPointerMove: move, onPointerDown: move, onPointerLeave: () => setHx(null), style: { cursor: 'crosshair', touchAction: 'pan-y' as const } }] as const;
+}
+
+/** Index of the value in a sorted array closest to x. */
+export function nearestIndex(xs: number[], x: number): number {
+  let lo = 0, hi = xs.length - 1;
+  if (hi < 0) return -1;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (xs[mid] < x) lo = mid; else hi = mid; }
+  return Math.abs(xs[lo] - x) <= Math.abs(xs[hi] - x) ? lo : hi;
+}
+
+/** Round axis ticks covering [lo, hi]. */
+export function niceTicks(lo: number, hi: number, n = 5): number[] {
+  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return [];
+  if (hi === lo) { hi = lo + 1; }
+  const raw = (hi - lo) / Math.max(1, n - 1), mag = 10 ** Math.floor(Math.log10(raw)), f = raw / mag;
+  const step = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * mag;
+  const out: number[] = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi + step * 1e-9; v += step) out.push(Math.abs(v) < step * 1e-9 ? 0 : v);
+  return out;
+}
+
+export function timeTicks(s0: number, s1: number): number[] {
+  const span = s1 - s0;
+  const step = span > 8 * 3_600_000 ? 7_200_000 : span > 4 * 3_600_000 ? 3_600_000 : span > 3_600_000 ? 1_800_000 : span > 1_200_000 ? 600_000 : span > 300_000 ? 120_000 : 30_000;
+  const out: number[] = [];
+  for (let t = Math.ceil(s0 / step) * step; t <= s1; t += step) out.push(t);
+  return out;
+}
+
+/** The read-out box: a vertical and horizontal line through the point and a label beside it. */
+export function CrossReadout({ x, y, top, bot, left, right, lines, W }: {
+  x: number; y: number | null; top: number; bot: number; left: number; right: number; lines: [string, string, string?][]; W: number;
+}) {
+  const boxW = Math.max(120, ...lines.map(([k, v]) => (k.length + v.length) * 6.6 + 24)), boxH = 10 + lines.length * 17;
+  const bx = x + 12 + boxW > W ? x - 12 - boxW : x + 12, by = clamp((y ?? top) - boxH / 2, top, bot - boxH);
+  return (
+    <g pointerEvents="none">
+      <line x1={x} x2={x} y1={top} y2={bot} stroke="var(--text-2)" strokeWidth={1} strokeDasharray="3 3" />
+      {y != null && <line x1={left} x2={right} y1={y} y2={y} stroke="var(--text-2)" strokeWidth={1} strokeDasharray="3 3" />}
+      {y != null && <circle cx={x} cy={y} r={4} fill="var(--bg-surface)" stroke="var(--text)" strokeWidth={2} />}
+      <rect x={bx} y={by} width={boxW} height={boxH} rx={6} fill="var(--bg-surface)" stroke="var(--border)" />
+      {lines.map(([k, v, tone], i) => (
+        <text key={i} x={bx + 10} y={by + 17 + i * 17} fontSize={11.5} fontFamily="Inter" fill="var(--text-2)">
+          {k}{k ? ' ' : ''}<tspan fontWeight={700} fill={tone ? toneVar(tone) : 'var(--text)'}>{v}</tspan></text>
+      ))}
+    </g>
+  );
+}
+
+const money = (v: number) => `${v < 0 ? '−' : ''}$${Math.abs(v) >= 10_000 ? `${(Math.abs(v) / 1000).toFixed(1)}k` : Math.abs(v).toFixed(0)}`;
+
+/** Cumulative hypothetical P&L over the day: gross, costs and net, with a crosshair read-out. */
+export const CumulativePnl = memo(function CumulativePnl({ series, startMs, endMs }: {
+  series: { t: number; gross: number; costs: number; net: number }[]; startMs: number; endMs: number;
+}) {
+  const W = 1060, H = 280, top = 14, bot = 246, L = 64, R = W - 8;
+  const [hx, hover] = useHoverX(W);
+  if (series.length < 2) return <div className="spark-empty" style={{ height: H }}>Not enough gaps yet today to draw the running total.</div>;
+  const s0 = Math.min(startMs, series[0].t), s1 = Math.max(endMs, series[series.length - 1].t), span = Math.max(60_000, s1 - s0);
+  const vals = series.flatMap((p) => [p.gross, -p.costs, p.net]);
+  const lo = Math.min(0, ...vals), hi = Math.max(0, ...vals), pad = (hi - lo || 1) * 0.06;
+  const yTicks = niceTicks(lo - pad, hi + pad, 6), y0 = Math.min(...yTicks, lo - pad), y1 = Math.max(...yTicks, hi + pad);
+  const xT = (t: number) => L + (t - s0) / span * (R - L), yV = (v: number) => bot - (v - y0) / (y1 - y0) * (bot - top);
+  const step = Math.max(1, Math.floor(series.length / 1200));       // draw at most ~1,200 points per line
+  const drawn = series.filter((_, i) => i % step === 0 || i === series.length - 1);
+  const line = (f: (p: typeof series[number]) => number) => drawn.map((p) => `${xT(p.t).toFixed(1)},${yV(f(p)).toFixed(1)}`).join(' ');
+  const xs = series.map((p) => xT(p.t));
+  const i = hx != null && hx >= L && hx <= R ? nearestIndex(xs, hx) : -1;
+  const pt = i >= 0 ? series[i] : null;
+  return (
+    <svg {...svgProps(W, H)} {...hover}>
+      {yTicks.map((v) => <g key={v}><line x1={L} x2={R} y1={yV(v)} y2={yV(v)} stroke={v === 0 ? 'var(--text-3)' : 'var(--grid)'} strokeWidth={v === 0 ? 1.4 : 1} />
+        <text x={L - 8} y={yV(v) + 4} fontSize={11} fill="var(--text-3)" textAnchor="end">{money(v)}</text></g>)}
+      {timeTicks(s0, s1).map((t) => <text key={t} x={xT(t)} y={bot + 18} fontSize={11} fill="var(--text-3)" textAnchor="middle">{hhmm(t)}</text>)}
+      <polyline points={line((p) => p.gross)} fill="none" stroke="var(--up)" strokeWidth={2.2} strokeLinejoin="round" />
+      <polyline points={line((p) => -p.costs)} fill="none" stroke="var(--down)" strokeWidth={2} strokeDasharray="6 4" strokeLinejoin="round" />
+      <polyline points={line((p) => p.net)} fill="none" stroke="var(--accent)" strokeWidth={2.8} strokeLinejoin="round" />
+      <text transform={`translate(12 ${(top + bot) / 2}) rotate(-90)`} fontSize={11} fill="var(--text-3)" textAnchor="middle" fontFamily="Inter">Hypothetical USD, running total</text>
+      {pt && <CrossReadout x={xs[i]} y={yV(pt.net)} top={top} bot={bot} left={L} right={R} W={W} lines={[
+        ['', `${hhmm(pt.t, true)} · after ${i + 1} trade${i ? 's' : ''}`],
+        ['Gross', money(pt.gross), 'up'], ['Costs', money(-pt.costs), 'down'], ['Net', money(pt.net), pt.net >= 0 ? 'up' : 'down']]} />}
+      <rect x={L} y={top} width={R - L} height={bot - top} fill="transparent" />
+    </svg>
+  );
+});
 
 export const Sparkline = memo(function Sparkline({ values, w = 264, h = 56 }: { values: number[]; w?: number; h?: number }) {
   if (values.length < 2) return <div className="spark-empty" style={{ height: h }}>Collecting prices…</div>;
@@ -86,9 +184,10 @@ export const OppTimeline = memo(function OppTimeline({ rows, startMs, endMs, sel
 });
 
 /** Sell venue's bid against buy venue's ask; shaded where the first is above the second (a gap). */
-export const VenueGap = memo(function VenueGap({ sell, buy, sellName, buyName, centerMs, spanMs = 20_000, pair }: {
-  sell: Quote[]; buy: Quote[]; sellName: string; buyName: string; centerMs: number; spanMs?: number; pair: string;
+export const VenueGap = memo(function VenueGap({ sell, buy, sellName, buyName, sellVenue = 'kraken', buyVenue = 'truefx', centerMs, spanMs = 20_000, pair }: {
+  sell: Quote[]; buy: Quote[]; sellName: string; buyName: string; sellVenue?: string; buyVenue?: string; centerMs: number; spanMs?: number; pair: string;
 }) {
+  const colourOf = (v: string) => `var(--${v === 'kraken' ? 'kraken' : 'truefx'})`;   // by venue, never by role
   const VW = 600, VH = 200, s0 = centerMs - spanMs / 2, s1 = centerMs + spanMs / 2;
   const inWin = (q: Quote) => q[0] >= s0 - 5000 && q[0] <= s1;
   const S = sell.filter(inWin), B = buy.filter(inWin);
@@ -113,11 +212,11 @@ export const VenueGap = memo(function VenueGap({ sell, buy, sellName, buyName, c
     <svg {...svgProps(VW, VH + 22)}>
       {crossed.map(([a, b], i) => <rect key={i} x={x(a)} y={10} width={Math.max(3, x(b) - x(a))} height={VH - 20} fill="var(--accent-soft)" />)}
       {[0, 1, 2, 3, 4].map((g) => <line key={g} x1={0} x2={VW} y1={10 + (VH - 20) * g / 4} y2={10 + (VH - 20) * g / 4} stroke="var(--grid)" />)}
-      <path d={stepPath(B.map((q) => [q[0], q[2]]))} stroke="var(--truefx)" strokeWidth={2.5} fill="none" />
-      <path d={stepPath(S.map((q) => [q[0], q[1]]))} stroke="var(--kraken)" strokeWidth={2.5} fill="none" />
+      <path d={stepPath(B.map((q) => [q[0], q[2]]))} stroke={colourOf(buyVenue)} strokeWidth={2.5} fill="none" />
+      <path d={stepPath(S.map((q) => [q[0], q[1]]))} stroke={colourOf(sellVenue)} strokeWidth={2.5} fill="none" />
       <line x1={x(centerMs)} x2={x(centerMs)} y1={6} y2={VH - 6} stroke="var(--text-3)" strokeDasharray="3 4" />
       {[s0, centerMs, s1].map((t, i) => <text key={i} x={x(t)} y={VH + 16} fontSize={11} fill="var(--text-3)" textAnchor={i === 0 ? 'start' : i === 2 ? 'end' : 'middle'}>{hhmm(t, true)}</text>)}
-      <text x={6} y={22} fontSize={11} fontFamily="Inter" fill="var(--text-2)">{`${sellName} sell price vs ${buyName} buy price · ${crossed.length ? `crossed ${crossed.length}× (${((Math.max(...vals) - Math.min(...vals)) / pip).toFixed(1)} pip range)` : 'no cross in this window'}`}</text>
+      <text x={6} y={22} fontSize={11} fontFamily="Inter" fill="var(--text-2)">{`${sellName} sell price vs ${buyName} buy price · ${crossed.length ? `crossed ${crossed.length}×` : 'no cross in this window'} · prices span ${((Math.max(...vals) - Math.min(...vals)) / pip).toFixed(1)} pips`}</text>
     </svg>
   );
 });

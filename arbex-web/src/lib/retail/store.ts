@@ -1,7 +1,8 @@
 // One store for the retail dashboard. Filled from app start by lib/retail/live.ts, so every
 // screen paints from memory on navigation instead of waiting for a request.
 import { create } from 'zustand';
-import type { BarsResp, CalendarResp, NewsResp, OppRow, Hourly, Snapshot } from './api';
+import type { BarsResp, CalendarResp, LedgerEpisode, NewsResp, OppRow, Hourly, Snapshot } from './api';
+import { DEFAULT_SETTINGS, type LedgerSettings } from './ledger';
 
 export type Quote = [number, number, number]; // [time_ms, bid, ask]
 export type Theme = 'light' | 'dark' | null;
@@ -15,6 +16,9 @@ interface RetailState {
   hourly: Hourly[];
   news: NewsResp | null;
   calendar: CalendarResp | null;
+  ledger: LedgerEpisode[];            // hypothetical trades, one per gap episode, oldest first
+  ledgerDetections: number;
+  ledgerSettings: LedgerSettings;
   bars: Record<string, BarsResp>;
   quotes: Record<string, Record<string, Quote[]>>; // symbol -> venue -> recent quotes (10 min)
   liveStatus: Record<string, unknown> | null;
@@ -34,16 +38,20 @@ interface RetailState {
   // actions
   set: (patch: Partial<RetailState>) => void;
   addOpps: (rows: OppRow[], hourly: Hourly[]) => void;
+  addLedger: (episodes: LedgerEpisode[], detections: number) => void;
+  setLedgerSettings: (patch: Partial<LedgerSettings>) => void;
   addQuotes: (batch: { symbol: string; venue: string; q: Quote }[]) => void;
   notePerf: (name: string, ms: number, serverMs: number | null, ok: boolean) => void;
 }
 
 const QUOTE_WINDOW_MS = 10 * 60 * 1000;
 const MAX_OPPS = 5000;
+const MAX_LEDGER = 20000;
 const samples: Record<string, number[]> = {};
 
 export const useRetail = create<RetailState>((set, get) => ({
   snapshot: null, opps: [], hourly: [], news: null, calendar: null, bars: {}, quotes: {},
+  ledger: [], ledgerDetections: 0, ledgerSettings: DEFAULT_SETTINGS,
   liveStatus: null, semMetrics: null, semStatus: null, wsConnected: false, lastTickAt: null, perf: {},
   theme: null, oppPair: 'EUR/USD', selectedOppId: null, articleId: null, newsFilter: 'All', panelOpen: true, pair: 'EUR/USD',
 
@@ -55,6 +63,21 @@ export const useRetail = create<RetailState>((set, get) => ({
     const fresh = rows.filter((r) => !seen.has(r.id));
     const merged = fresh.length ? [...get().opps, ...fresh].slice(-MAX_OPPS) : get().opps;
     set({ opps: merged, hourly });
+  },
+
+  addLedger: (episodes, detections) => {
+    if (!episodes.length) { set({ ledgerDetections: detections }); return; }
+    // an open episode is re-sent with more detections: replace it by id
+    const byId = new Map(get().ledger.map((e) => [e.id, e] as const));
+    for (const e of episodes) byId.set(e.id, e);
+    const merged = [...byId.values()].sort((a, b) => a.start_ms - b.start_ms).slice(-MAX_LEDGER);
+    set({ ledger: merged, ledgerDetections: detections });
+  },
+
+  setLedgerSettings: (patch) => {
+    const next = { ...get().ledgerSettings, ...patch };
+    set({ ledgerSettings: next });
+    try { localStorage.setItem('arbex-ledger', JSON.stringify(next)); } catch { /* storage unavailable */ }
   },
 
   addQuotes: (batch) => {

@@ -109,6 +109,7 @@ export function ReleasesScreen() {
 // ------------------------------------------------------------------------------------------------
 export function ConnectScreen() {
   const pairs = useRetail((s) => s.snapshot?.pairs);
+  const asOf = useRetail((s) => s.snapshot?.as_of);
   const now = useNow(2000);
   const venues = useMemo(() => {
     const m = new Map<string, { n: number; healthy: number; age: number | null }>();
@@ -131,7 +132,7 @@ export function ConnectScreen() {
   };
   return (
     <main className="main" style={{ maxWidth: 1100 }}>
-      <div className="header"><div className="title"><h1>Connect venues</h1><p className="sub">Arbex compares prices between the venues you connect. Keys are read-only: Arbex can see prices, it can never trade or move money.</p></div><span className="small muted">checked {ago(now - 1000, now)}</span></div>
+      <div className="header"><div className="title"><h1>Connect venues</h1><p className="sub">Arbex compares prices between the venues you connect. Keys are read-only: Arbex can see prices, it can never trade or move money.</p></div><span className="small muted">{asOf ? `updated ${ago(asOf, now)}` : 'waiting for the backend'}</span></div>
       <div className="grid g3">
         {card('kraken', 'Kraken', 'K', 'var(--kraken)', 'Public prices, no key needed')}
         {card('truefx', 'TrueFX', 'T', 'var(--truefx)', 'Indicative prices, no key needed')}
@@ -145,7 +146,7 @@ export function ConnectScreen() {
           <div className="note" style={{ marginTop: 0 }}>Adding keys from the browser arrives in the next release. Kraken and TrueFX need no key; Upstox is set up by the operator today.</div>
         </div>
         <div className="card"><div className="row" style={{ marginBottom: 10 }}><Icon name="shield" /><h3>Your keys stay safe</h3></div>
-          {['Read-only: Arbex never places trades or moves money.', 'Keys are only used to read prices.', 'You can disconnect a venue at any time; its key is deleted.', 'Opportunities shown are information, not advice.'].map((t) => (
+          {['Read-only: Arbex never places trades or moves money.', 'Keys are only used to read prices.', 'Keys are set up by the operator on the server; nothing is stored in this browser.', 'Opportunities shown are information, not advice. Money values are hypothetical.'].map((t) => (
             <div key={t} className="row small" style={{ color: 'var(--text-2)', marginBottom: 8, alignItems: 'flex-start' }}><span className="dot" style={{ marginTop: 5 }} />{t}</div>))}</div>
       </div>
     </main>
@@ -165,6 +166,7 @@ export function StatusScreen() {
   const ws = useRetail((s) => s.wsConnected);
   const lastTick = useRetail((s) => s.lastTickAt);
   const [confirm, setConfirm] = useState<string | null>(null);
+  const [switchMsg, setSwitchMsg] = useState<string | null>(null);
   const now = useNow(1000);
   const legs = ls?.legs || [];
   const healthy = legs.filter((l) => l.healthy).length;
@@ -174,7 +176,7 @@ export function StatusScreen() {
   return (
     <main className="main">
       <div className="header"><div className="title"><h1>System status</h1><p className="sub">Is everything Arbex depends on working right now, and how fast is it?</p></div>
-        <Chip tone={healthy === legs.length && legs.length && ws ? 'up' : 'busy'}>{healthy === legs.length && legs.length && ws ? 'All systems normal' : 'Check below'}</Chip></div>
+        <Chip tone={healthy === legs.length && legs.length && ws && sem?.news_stream?.available ? 'up' : 'busy'}>{healthy === legs.length && legs.length && ws && sem?.news_stream?.available ? 'All systems normal' : 'Check below'}</Chip></div>
       <div className="grid g4">
         <div className="card stat"><div className="lbl">Price feeds</div><div className="val" style={{ fontSize: 22, margin: '4px 0' }}>{legs.length ? `${healthy} of ${legs.length}` : '—'}</div><div className="cap">{ls?.error ? ls.error : 'venue legs healthy'}</div></div>
         <div className="card stat"><div className="lbl">News service</div><div className="val" style={{ fontSize: 22, margin: '4px 0' }}>{sem?.news_stream?.available ? 'Live' : sem ? 'Unavailable' : '—'}</div><div className="cap">{sem?.runtime?.finbert_enabled ? 'FinBERT on' : 'keyword scorer'} · {metrics?.metrics?.metrics?.history_size ?? '—'} analysed</div></div>
@@ -204,11 +206,18 @@ export function StatusScreen() {
           </tbody></table></div>
       </div>
       <div className="card"><h3>Data source</h3><p className="lead" style={{ marginBottom: 14 }}>Switching the source stops live recording, so it sits behind a confirmation.</p>
-        <div className="tabs">{[['live', 'Live prices'], ['replay', 'Replay a recorded day'], ['synthetic', 'Practice data']].map(([m, t]) => <button key={m} className={`tab ${ls?.mode === m ? 'on' : ''}`} onClick={() => ls?.mode !== m && setConfirm(m)}>{t}</button>)}</div></div>
+        <div className="tabs">{[['live', 'Live prices'], ['replay', 'Replay a recorded day'], ['synthetic', 'Practice data']].map(([m, t]) => <button key={m} className={`tab ${ls?.mode === m ? 'on' : ''}`} onClick={() => ls?.mode !== m && setConfirm(m)}>{t}</button>)}</div>
+        {switchMsg && <p className="small" style={{ marginTop: 10, color: 'var(--text-2)' }}>{switchMsg}</p>}</div>
       {confirm && <div className="modal-bg" onClick={() => setConfirm(null)}><div className="modal" onClick={(e) => e.stopPropagation()}><h3>Switch the data source?</h3>
         <p className="sub" style={{ marginBottom: 18 }}>This stops recording live prices until you switch back. Opportunities on screen will come from the new source.</p>
         <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn ghost" onClick={() => setConfirm(null)}>Cancel</button>
-          <button className="btn" onClick={async () => { const m = confirm; setConfirm(null); await fetch(`${API_BASE}/feeds/mode`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode: m }) }); }}>Switch source</button></div></div></div>}
+          <button className="btn" onClick={async () => {
+            const m = confirm; setConfirm(null); setSwitchMsg('Switching…');
+            try {
+              const r = await fetch(`${API_BASE}/feeds/mode`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode: m }) });
+              setSwitchMsg(r.ok ? `Switched to ${m}.` : `The backend refused the switch (HTTP ${r.status}); the current source keeps running.`);
+            } catch { setSwitchMsg('Could not reach the backend; the current source keeps running.'); }
+          }}>Switch source</button></div></div></div>}
     </main>
   );
 }

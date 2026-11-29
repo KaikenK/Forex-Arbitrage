@@ -2,10 +2,11 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { startLive } from '@/lib/retail/live';
 import { useRetail, type Theme } from '@/lib/retail/store';
 import { Icon } from './ui';
+import { useNow } from './screens/Market';
 
 const ROUTES: [string, string, string][] = [
   ['/', 'home', 'Market today'], ['/opportunities', 'opportunities', 'Opportunities'], ['/news', 'news', 'News'],
@@ -52,6 +53,23 @@ function VenuesCard() {
   );
 }
 
+/** Shown on every screen when the backend stops answering, so a silent outage never reads as a calm market. */
+function OutageBanner() {
+  const asOf = useRetail((s) => s.snapshot?.as_of);
+  const now = useNow(2000);
+  const [mountedAt] = useState(() => Date.now());
+  if (!now) return null;
+  const down = asOf ? now - asOf > 10_000 : now - mountedAt > 8_000;
+  if (!down) return null;
+  return (
+    <div className="banner" style={{ background: 'var(--down-soft)', margin: '16px 24px 0' }}>
+      <Icon name="info" />
+      <div className="txt"><b>{asOf ? 'Arbex has stopped updating' : 'Cannot reach Arbex'}</b>
+        <p>{asOf ? `The last update was ${Math.round((now - asOf) / 1000)} s ago. Prices, gaps and news on screen are frozen until the backend answers again.` : 'The backend on this computer is not answering. Nothing on screen is live until it does.'}</p></div>
+    </div>
+  );
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
   const path = usePathname();
   const dark = useIsDark();
@@ -91,6 +109,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <button className="tab" aria-label="Switch theme" onClick={() => setTheme(dark ? 'light' : 'dark')}><Icon name={dark ? 'sun' : 'moon'} size={16} /></button>
             <Link className="tab" href={path.startsWith('/status') ? '/connect' : '/status'}>{path.startsWith('/status') ? 'Venues' : 'Status'}</Link>
           </div>
+          <OutageBanner />
           {children}
         </div>
       </div>

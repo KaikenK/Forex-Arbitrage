@@ -68,7 +68,7 @@ export function ExecutionPanel() {
 
         <div className="grid grid-cols-2 gap-2">
            <MetricBadge 
-             label="Net Profit" 
+             label="Gross gap (before fees)" 
              value={opportunity.estimated_profit_pips.toFixed(2)} 
              unit={spreadUnit(opportunity.symbols[0] ?? '')} 
              color="text-emerald-400 font-bold" 

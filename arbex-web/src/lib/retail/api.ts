@@ -23,12 +23,27 @@ export interface OppRow {
   risk_penalty: number; stale_caution: number; older_leg_age_ms: number | null; applied: boolean;
   risk_ratio: number | null; expected_move_bps: number | null; release_proximity: unknown; risk_reason: string | null;
   shadow_penalty: number; lasted_ms?: number | null;
+  // the shown prices differ by the full difference = the venues' usual offset + the detected (unusual) gap
+  full_diff_pips?: number | null; usual_gap_pips?: number | null;
+  news_state?: 'ok' | 'learning' | 'unavailable';
 }
 export interface Snapshot {
   as_of: number; feed: { mode: string | null; replay_session: string | null }; pairs: PairSnap[];
   best_opportunity: OppRow | null; next_release: (ReleaseRef & { pair: string }) | null; news_status: string | null;
   opportunities_today: number;
+  prices?: { healthy: number; total: number };
+  news_service?: { status: string | null; age_s: number | null };
 }
+/** One hypothetical trade per gap episode (backend/server/paper_ledger.py); values per unit of base currency. */
+export interface LedgerEpisode {
+  id: string; pair: string; start_ms: number; end_ms: number; detections: number;
+  buy_venue: string; sell_venue: string; buy_price: number; sell_price: number;
+  full_diff_pips: number; usual_gap_pips: number; gap_pips: number; max_gap_pips: number;
+  gross_usd_per_unit: number; unusual_usd_per_unit: number; notional_usd_per_unit: number;
+  confidence: number | null; risk_penalty: number; risk_ratio: number | null; release: boolean;
+}
+export interface LedgerResp { as_of: number; episodes: LedgerEpisode[]; tolerance_ms: number; detections: number;
+  defaults: { notional: number; kraken_fee: number; other_fee: number } }
 export interface Hourly { hour: string; count: number; penalised: number; median_gap_pips: number | null }
 export interface OppsResp { pair: string; rows: OppRow[]; hourly: Hourly[]; summary: Record<string, number | null> }
 export interface NewsPairScore { expected_move_bps: number | null; ratio_to_normal: number | null; basis: string | null; priced_in: boolean | null; post_arrival_move_bps: number | null }

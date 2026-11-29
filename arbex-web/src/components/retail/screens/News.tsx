@@ -39,7 +39,10 @@ function Panel({ a }: { a: NewsItem | undefined }) {
   }, [a, opps]);
   if (!a) return <aside className={`panel ${open ? '' : 'closed'}`}><div className="empty">Pick a headline to see what it means.</div></aside>;
   const mood = a.sentiment ?? 0, main = a.currencies[0], ccy = main ? CCY_NAME[main] : 'currency';
-  const ratio = a.top_ratio;
+  // the number, its label and its bps all describe the same pair: the one with the largest ratio
+  const topPair = a.relevant_pairs.filter((p) => a.pairs[p]?.ratio_to_normal != null)
+    .sort((x, y) => (a.pairs[y].ratio_to_normal || 0) - (a.pairs[x].ratio_to_normal || 0))[0];
+  const ratio = topPair ? a.pairs[topPair].ratio_to_normal : null;
   const rel = a.release;
   const relMs = rel?.release_utc ? Date.parse(rel.release_utc) : null;
   return (
@@ -53,7 +56,9 @@ function Panel({ a }: { a: NewsItem | undefined }) {
       {rel && <div className="sec"><p className="label-up">The release</p>
         <div className="row" style={{ marginBottom: 10 }}><Chip tone="release">{rel.release_event || 'Release'}</Chip>{relMs && <span className="small muted">published {hhmm(relMs)}</span>}</div>
         <div className="vs"><div><div className="k">Expected</div><div className="v num">{String(rel.forecast ?? '—')}</div></div><div><div className="k">Actual</div><div className="v num">{String(rel.actual ?? '—')}</div></div><div><div className="k"><Term word="Surprise" def={GLOSS.surprise} /></div><div className="v num">{rel.standardized_surprise != null ? `${rel.standardized_surprise > 0 ? '+' : ''}${rel.standardized_surprise.toFixed(1)}σ` : '—'}</div></div></div>
-        {rel.minutes_since_release != null && <div className="effect" style={{ background: 'var(--release-soft)', marginTop: 10 }}><div className="big num" style={{ color: 'var(--release)', fontSize: 18 }}>{Math.round(rel.minutes_since_release)} min</div><div className="small" style={{ color: 'var(--text-2)' }}><b style={{ color: 'var(--text)', fontSize: 13 }}>Already priced in</b><br />This article arrived {Math.round(rel.minutes_since_release)} minutes after the number. Markets react within about one minute.</div></div>}
+        {rel.minutes_since_release != null && (rel.minutes_since_release >= 1
+          ? <div className="effect" style={{ background: 'var(--release-soft)', marginTop: 10 }}><div className="big num" style={{ color: 'var(--release)', fontSize: 18 }}>{Math.round(rel.minutes_since_release)} min</div><div className="small" style={{ color: 'var(--text-2)' }}><b style={{ color: 'var(--text)', fontSize: 13 }}>Already priced in</b><br />This article arrived {Math.round(rel.minutes_since_release)} minutes after the number. Markets react within about one minute.</div></div>
+          : <div className="effect" style={{ background: 'var(--release-soft)', marginTop: 10 }}><div className="big num" style={{ color: 'var(--release)', fontSize: 18 }}>&lt;1 min</div><div className="small" style={{ color: 'var(--text-2)' }}><b style={{ color: 'var(--text)', fontSize: 13 }}>Arrived within the first minute</b><br />The price may still be reacting: most of the move happens in the first minute after the number.</div></div>)}
       </div>}
       <div className="sec"><p className="label-up">What it touches</p>
         <div className="row" style={{ flexWrap: 'wrap' }}>{a.currencies.length ? a.currencies.map((c, i) => <Chip key={c} tone={i === 0 ? 'accent' : ''}>{`${c}${i === 0 ? ' · main currency' : ''}`}</Chip>) : <span className="small muted">No currency Arbex follows</span>}
@@ -64,8 +69,8 @@ function Panel({ a }: { a: NewsItem | undefined }) {
         <p className="small" style={{ marginTop: 8 }}>Read as {mood < -0.2 ? 'negative' : mood > 0.2 ? 'positive' : 'neutral'}{a.drivers[0] ? ` (${a.drivers[0]})` : ''}. Shown for context only: our research found that the tone of an article does not predict which way the {ccy} goes next.</p></div>
       {a.relevant_pairs.length > 0 && ratio != null && <div className="sec"><p className="label-up">How big a move could follow</p>
         <div className="row" style={{ gap: 12 }}><span className="num" style={{ fontSize: 30, fontWeight: 700, color: `var(--${levelTone(a.level) || 'text'})` }}>{ratio.toFixed(1)}×</span>
-          <div><b style={{ fontSize: 13 }}>{ratio >= 1.5 ? 'bigger than' : 'about'} <Term word="normal" def={GLOSS.normal} /> for {a.relevant_pairs[0]}</b>
-            <div className="small" style={{ color: 'var(--text-2)' }}>Expected move after news like this ≈ {a.pairs[a.relevant_pairs[0]]?.expected_move_bps?.toFixed(0) ?? '—'} <Term word="bps" def={GLOSS.bps} />. This is a model estimate of size, not direction.</div></div></div>
+          <div><b style={{ fontSize: 13 }}>{ratio >= 1.5 ? 'bigger than' : 'about'} <Term word="normal" def={GLOSS.normal} /> for {topPair}</b>
+            <div className="small" style={{ color: 'var(--text-2)' }}>Expected move after news like this ≈ {topPair ? a.pairs[topPair]?.expected_move_bps?.toFixed(0) ?? '—' : '—'} <Term word="bps" def={GLOSS.bps} />. This is a model estimate of size, not direction.</div></div></div>
         <div className="gauge"><div className="seg" style={{ left: 0, width: '24%', background: 'var(--calm)' }} /><div className="seg" style={{ left: '25%', width: '49%', background: 'var(--busy)' }} /><div className="seg" style={{ left: '75%', width: '25%', background: 'var(--vbusy)' }} /><div className="needle" style={{ left: `${Math.min(100, ratio / 4 * 100)}%` }} />
           <span className="lab" style={{ left: 0 }}>Normal</span><span className="lab num" style={{ left: '47%' }}>2×</span><span className="lab num" style={{ left: '72%' }}>3×</span><span className="lab num" style={{ right: 0 }}>4×</span></div></div>}
       {firstPair && a.received_ms && <div className="sec"><p className="label-up">What {firstPair} did</p>
@@ -77,6 +82,15 @@ function Panel({ a }: { a: NewsItem | undefined }) {
       </div>
     </aside>
   );
+}
+
+/** The news service's real state (from the backend's last currency-index fetch), never a fixed "Live". */
+export function NewsStatusChip() {
+  const ns = useRetail((s) => s.snapshot?.news_service);
+  if (!ns || !ns.status) return <Chip>Checking news service…</Chip>;
+  if (ns.status === 'live' && (ns.age_s ?? 0) < 120) return <Chip tone="up">News service live</Chip>;
+  if (ns.status === 'live') return <Chip tone="busy">{`News delayed · ${Math.round((ns.age_s ?? 0) / 60)} min`}</Chip>;
+  return <Chip tone="down">News service unavailable</Chip>;
 }
 
 export function NewsScreen() {
@@ -100,7 +114,7 @@ export function NewsScreen() {
   return (
     <div className="with-panel">
       <main className="main">
-        <div className="header"><div className="title"><h1>News</h1><p className="sub">Every headline that can move the euro, dollar, pound, yen or franc, as it arrives. Click one to see what it means.</p></div><Chip tone="up">Live</Chip></div>
+        <div className="header"><div className="title"><h1>News</h1><p className="sub">Every headline that can move the euro, dollar, pound, yen or franc, as it arrives. Click one to see what it means.</p></div><NewsStatusChip /></div>
         <div className="card pulse"><div><b style={{ fontSize: 13 }}>News pulse · last 2 hours</b><div className="small muted">Headlines every 5 minutes · {news ? `${news.counts.last_5_min} in the last 5 min` : 'loading'}</div></div>
           <div className="pulse-bars"><PulseBars counts={news?.counts.pulse_5min_2h || new Array(24).fill(0)} /></div>
           <div style={{ textAlign: 'right' }}><div className="small muted">EUR/USD right now</div><Chip tone={levelTone(eur?.level)}>{eur?.ratio != null ? `${levelName(eur.level)} · ${eur.ratio.toFixed(1)}×` : 'Learning'}</Chip></div></div>
@@ -113,7 +127,7 @@ export function NewsScreen() {
           {news && !items.length && <div className="empty">No headlines match this filter.</div>}
           {groups.map(([label, xs]) => <div key={label}><div className="group">{label}</div>{xs.map((a) => <ArticleRowCompact key={a.id} a={a} selected={selected?.id === a.id} onSelect={(id) => set({ articleId: id, panelOpen: true })} />)}</div>)}
         </div>
-        <p className="small muted">{news ? `${news.items.length} recent headlines, ${news.items.filter((a) => a.level === 'not_fx').length} of them not about a currency Arbex follows. “Big move likely” means Arbex’s model expects moves at least 3× normal; “Bigger moves likely” at least 1.5×.` : ''}</p>
+        <p className="small muted">{news ? `${news.items.length} recent headlines, ${news.items.filter((a) => a.level === 'not_fx').length} of them not about a currency Arbex follows. “Big move likely” shows headlines after which Arbex’s model expects moves at least 1.5× normal (busy) or 3× (very busy). The pulse counts FX headlines only.` : ''}</p>
       </main>
       <Panel a={selected} />
     </div>

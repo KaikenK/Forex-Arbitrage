@@ -5,7 +5,8 @@ import { useRetail } from '@/lib/retail/store';
 import { symOf, type OppRow } from '@/lib/retail/api';
 import { HourlyBars, OppTimeline, VenueGap } from '../charts';
 import { Chip, GLOSS, Term, fmtPrice, hhmm, pct } from '../ui';
-import { useNow } from './Market';
+import { PriceStatusChip, useNow } from './Market';
+import { PnlSection } from './Ledger';
 
 const PAIRS = ['All pairs', 'EUR/USD', 'GBP/USD', 'USD/JPY', 'USD/CHF'];
 const venueName = (v: string) => (v === 'truefx' ? 'TrueFX' : v.charAt(0).toUpperCase() + v.slice(1));
@@ -42,6 +43,7 @@ export function OpportunitiesScreen() {
   const selectedId = useRetail((s) => s.selectedOppId);
   const cal = useRetail((s) => s.calendar);
   const snapPairs = useRetail((s) => s.snapshot?.pairs);
+  const today = useRetail((s) => s.snapshot?.opportunities_today);
   const now = useNow(5000);
   const set = useRetail((s) => s.set);
 
@@ -61,8 +63,12 @@ export function OpportunitiesScreen() {
     };
   }, [rows]);
 
-  const startMs = rows.length ? Math.max(rows[0].ts_ms, now - 8 * 3_600_000) : now - 3_600_000;
-  const shown = useMemo(() => rows.filter((r) => r.ts_ms >= startMs).slice(-2500), [rows, startMs]);
+  const windowStart = now - 8 * 3_600_000;
+  const shown = useMemo(() => rows.filter((r) => r.ts_ms >= windowStart).slice(-2500), [rows, windowStart]);
+  // the axis starts at the first dot drawn, so a capped list never leaves an empty left half
+  const startMs = shown.length ? shown[0].ts_ms : now - 3_600_000;
+  const dayStart = now ? Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), new Date(now).getUTCDate()) : 0;
+  const pairToday = useMemo(() => rows.filter((r) => r.ts_ms >= dayStart).length, [rows, dayStart]);
   const releases = useMemo(() => {
     const out: { atMs: number; label: string }[] = [];
     for (const p of snapPairs || []) {
@@ -98,25 +104,27 @@ export function OpportunitiesScreen() {
         <div className="tabs">{PAIRS.map((t) => <button key={t} className={`tab ${t === oppPair ? 'on' : ''}`} onClick={() => set({ oppPair: t, selectedOppId: null })}>{t}</button>)}</div>
       </div>
       <div className="grid g4">
-        <div className="card stat"><div className="lbl">Found today</div><div className="val num">{stats.count.toLocaleString()}</div><div className="cap">{oppPair === 'All pairs' ? 'all pairs, since Arbex started' : oppPair}</div></div>
-        <div className="card stat"><div className="lbl">Typical gap</div><div className="val num">{stats.gap != null ? `${stats.gap.toFixed(1)} pips` : '—'}</div><div className="cap">Half of all gaps are smaller than this</div></div>
+        <div className="card stat"><div className="lbl">Found today</div><div className="val num">{(oppPair === 'All pairs' ? today ?? pairToday : pairToday).toLocaleString()}</div><div className="cap">{oppPair === 'All pairs' ? 'detections, all pairs, since 00:00 UTC' : `${oppPair} detections since 00:00 UTC`}</div></div>
+        <div className="card stat"><div className="lbl">Typical gap</div><div className="val num">{stats.gap != null ? `${stats.gap.toFixed(2)} pips` : '—'}</div><div className="cap">Half of all gaps are smaller than this (unusual part)</div></div>
         <div className="card stat"><div className="lbl">Lasted over 1 second</div><div className="val num">{pct(stats.lasted)}</div><div className="cap">The rest vanished almost instantly</div></div>
         <div className="card stat"><div className="lbl">Trusted less due to news</div><div className="val num">{pct(stats.pen)}</div><div className="cap">Mostly around releases and news bursts</div></div>
       </div>
       <div className="card">
         <div className="card-head"><div><h3>Every opportunity today, with the news around it</h3>
           <p className="lead">Each dot is one price gap. Higher = bigger gap. Bigger dot = more confidence. Orange dots were trusted less because the news was busy; shaded periods had news at 1.5× normal or more. Click a dot to see why.</p></div>
-          <Chip>{shown.length.toLocaleString()} shown</Chip></div>
+          <Chip>{shown.length.toLocaleString()} shown{shown.length >= 2500 ? ' (latest)' : ''}</Chip></div>
         {shown.length ? <OppTimeline rows={shown} startMs={startMs} endMs={now} selectedId={sel?.id ?? null} releases={releases} onSelect={(id) => set({ selectedOppId: id })} />
           : <div className="empty">No opportunities yet for {oppPair === 'All pairs' ? 'any pair' : oppPair}. They appear here the moment Arbex finds one.</div>}
         <div className="legend"><span><i className="round" style={{ background: 'var(--accent)', opacity: 0.8 }} />Opportunity (bigger = more confident)</span><span><i className="round" style={{ background: 'var(--busy)', opacity: 0.8 }} />Trusted less: news risk</span><span><i style={{ background: 'var(--busy-soft)' }} />Busy news</span><span><i className="line" style={{ background: 'var(--release)' }} />Scheduled release</span></div>
       </div>
+      <PnlSection pair={oppPair === 'All pairs' ? undefined : oppPair} />
       <div className="grid split-420">
         <div className="card">
           <h3>Where a gap comes from{sel ? `: ${sel.pair} at ${hhmm(sel.ts_ms, true)}` : ''}</h3>
           <p className="lead" style={{ marginBottom: 12 }}>{sel ? `${venueName(sel.sell_venue)}’s sell price went above ${venueName(sel.buy_venue)}’s buy price. While the lines are crossed you could buy on one and sell on the other for more.` : 'Pick an opportunity to see the two venues’ prices around it.'}</p>
-          {sel ? <VenueGap sell={sellQ} buy={buyQ} sellName={venueName(sel.sell_venue)} buyName={venueName(sel.buy_venue)} centerMs={sel.ts_ms} pair={sel.pair} /> : <div className="empty">No opportunity selected.</div>}
-          <div className="legend"><span><i className="line" style={{ background: 'var(--kraken)' }} />Price you can sell at</span><span><i className="line" style={{ background: 'var(--truefx)' }} />Price you can buy at</span><span><i style={{ background: 'var(--accent-soft)' }} />Crossed: a gap</span></div>
+          {sel ? <VenueGap sell={sellQ} buy={buyQ} sellName={venueName(sel.sell_venue)} buyName={venueName(sel.buy_venue)} sellVenue={sel.sell_venue} buyVenue={sel.buy_venue} centerMs={sel.ts_ms} pair={sel.pair} /> : <div className="empty">No opportunity selected.</div>}
+          {sel && <div className="legend"><span><i className="line" style={{ background: `var(--${sel.sell_venue === 'kraken' ? 'kraken' : 'truefx'})` }} />{venueName(sel.sell_venue)}: price you can sell at (bid)</span><span><i className="line" style={{ background: `var(--${sel.buy_venue === 'kraken' ? 'kraken' : 'truefx'})` }} />{venueName(sel.buy_venue)}: price you can buy at (ask)</span><span><i style={{ background: 'var(--accent-soft)' }} />Crossed</span></div>}
+          {sel && sel.full_diff_pips != null && sel.usual_gap_pips != null && <p className="small muted" style={{ margin: '8px 0 0' }}>The lines are {sel.full_diff_pips.toFixed(1)} pips apart at the gap; {sel.usual_gap_pips.toFixed(1)} of that is the usual offset between these two venues, so Arbex counts only {sel.gap_pips.toFixed(2)} pips as the gap.</p>}
         </div>
         <div className="card"><h3>Why this confidence?</h3>
           <p className="lead" style={{ marginBottom: 16 }}>{sel ? `How Arbex scored the ${hhmm(sel.ts_ms, true)} ${sel.pair} gap of ${sel.gap_pips.toFixed(1)} pips, step by step.` : 'Select a dot on the timeline.'}</p>
@@ -133,15 +141,15 @@ export function OpportunitiesScreen() {
         </div>
       </div>
       <div className="card list">
-        <div className="list-head"><h3>Latest opportunities</h3><Chip>Live · newest first</Chip></div>
+        <div className="list-head"><h3>Latest opportunities</h3><div className="row"><Chip>Newest first</Chip><PriceStatusChip /></div></div>
         <div className="table-wrap"><table><thead><tr><th>Time</th><th>Pair</th><th>Buy on</th><th>Sell on</th><th>Gap</th><th>Lasted</th><th>Confidence</th><th style={{ textAlign: 'right' }}>News effect</th></tr></thead><tbody>
           {latest.map((r) => (
             <tr key={r.id} onClick={() => set({ selectedOppId: r.id })} style={{ cursor: 'pointer' }}>
               <td className="num muted">{hhmm(r.ts_ms, true)}</td><td><b>{r.pair}</b></td>
               <td className="num">{venueName(r.buy_venue)} {fmtPrice(r.buy_price, r.pair)}</td><td className="num">{venueName(r.sell_venue)} {fmtPrice(r.sell_price, r.pair)}</td>
-              <td className="num">{r.gap_pips.toFixed(1)} pips</td><td className="num muted">{r.lasted_ms != null ? `${(r.lasted_ms / 1000).toFixed(1)} s` : '—'}</td>
+              <td className="num">{r.gap_pips.toFixed(2)} pips{r.full_diff_pips != null ? <span className="muted"> of {r.full_diff_pips.toFixed(1)}</span> : null}</td><td className="num muted">{r.lasted_ms == null ? '—' : r.lasted_ms < 500 ? 'one update' : `${(r.lasted_ms / 1000).toFixed(1)} s`}</td>
               <td><div className="row"><div className="bar" style={{ width: 80 }}><i style={{ width: `${Math.round(r.confidence * 100)}%` }} /></div><span className="num" style={{ fontWeight: 500 }}>{Math.round(r.confidence * 100)}%</span></div></td>
-              <td style={{ textAlign: 'right' }}>{r.applied && r.risk_penalty > 0 ? <Chip tone="busy">{`News risk −${Math.round(r.risk_penalty * 100)}`}</Chip> : !r.applied && r.shadow_penalty > 0 ? <Chip tone="busy">{`News risk (not applied)`}</Chip> : <Chip tone="calm">No news effect</Chip>}</td>
+              <td style={{ textAlign: 'right' }}>{r.applied && r.risk_penalty > 0 ? <Chip tone="busy">{`News risk −${Math.round(r.risk_penalty * 100)}`}</Chip> : !r.applied && r.shadow_penalty > 0 ? <Chip tone="busy">{`News risk (not applied)`}</Chip> : r.news_state === 'unavailable' ? <Chip>News unavailable</Chip> : <Chip tone="calm">No news effect</Chip>}</td>
             </tr>
           ))}
           {!latest.length && <tr><td colSpan={8} className="muted">Waiting for the first opportunity.</td></tr>}

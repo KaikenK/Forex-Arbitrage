@@ -2,7 +2,8 @@
 // that fetches each /ui resource once for every screen. Started once by the app shell and kept
 // for the life of the tab, so navigating between screens never reconnects or refetches.
 import { useEffect } from 'react';
-import { getJson, SYMBOLS, WS_BASE, type BarsResp, type CalendarResp, type NewsResp, type OppsResp, type Snapshot } from './api';
+import { getJson, SYMBOLS, WS_BASE, type BarsResp, type CalendarResp, type LedgerResp, type NewsResp, type OppsResp, type Snapshot } from './api';
+import { DEFAULT_SETTINGS, type LedgerSettings } from './ledger';
 import { useRetail, type Quote } from './store';
 
 interface Job {
@@ -17,6 +18,7 @@ const interest = new Map<string, number>();
 const kicks = new Set<() => void>();
 let started = false;
 let lastOppTs = 0;
+let lastLedgerAt = 0;
 
 declare global {
   interface Window { __arbexPerf?: { wsOpens: number; ticks: number; msgs: number; startedAt: number; tickAgeMs: number[] } }
@@ -36,6 +38,12 @@ function jobs(): Job[] {
         for (const row of r.rows) if (row.ts_ms > lastOppTs) lastOppTs = row.ts_ms;
         st().addOpps(r.rows, r.hourly);
       },
+    },
+    {
+      // hypothetical P&L: the whole day once, then only episodes still open or new (re-sent episodes replace by id)
+      name: 'ledger', every: 5000,
+      path: () => `/ui/ledger?minutes=1440${lastLedgerAt ? `&since_ms=${lastLedgerAt - 15_000}` : ''}`,
+      apply: (d) => { const r = d as LedgerResp; lastLedgerAt = r.as_of; st().addLedger(r.episodes, r.detections); },
     },
     { name: 'news', every: 5000, path: () => '/ui/news?limit=120', apply: (d) => st().set({ news: d as NewsResp }) },
     { name: 'calendar', every: 300_000, path: () => '/ui/calendar?hours=168', apply: (d) => st().set({ calendar: d as CalendarResp }) },
@@ -126,6 +134,10 @@ export function startLive() {
   if (started || typeof window === 'undefined') return;
   started = true;
   window.__arbexPerf = { wsOpens: 0, ticks: 0, msgs: 0, startedAt: Date.now(), tickAgeMs: [] };
+  try {
+    const saved = JSON.parse(localStorage.getItem('arbex-ledger') || 'null') as Partial<LedgerSettings> | null;
+    if (saved && typeof saved === 'object') useRetail.getState().set({ ledgerSettings: { ...DEFAULT_SETTINGS, ...saved } });
+  } catch { /* storage unavailable or bad JSON: defaults */ }
   for (const job of jobs()) runJob(job);
   seedPrices();
   openSocket();

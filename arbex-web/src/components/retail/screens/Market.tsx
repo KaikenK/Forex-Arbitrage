@@ -6,6 +6,7 @@ import { useRetail, liveMid } from '@/lib/retail/store';
 import { decimals, type NewsItem, type PairSnap } from '@/lib/retail/api';
 import { NewsVsMovement, Sparkline } from '../charts';
 import { ArticleRowWide } from './shared';
+import { GapValue, PnlCard } from './Ledger';
 import { Chip, CCY_NAME, GLOSS, Icon, Term, ago, fmtPrice, hhmm, levelName, levelRank, levelTone, minutesText } from '../ui';
 
 let hydrated = false;
@@ -138,17 +139,39 @@ function BestOpportunity() {
         <div style={{ background: 'var(--bg-subtle)', borderRadius: 12, padding: 12 }}><div className="small" style={{ color: 'var(--text-2)', fontWeight: 500 }}><span className="dot" style={{ background: `var(--${best.buy_venue === 'kraken' ? 'kraken' : 'truefx'})` }} />Buy on {venueName(best.buy_venue)}</div><div className="num" style={{ fontSize: 18, fontWeight: 700 }}>{fmtPrice(best.buy_price, best.pair)}</div></div>
         <div style={{ background: 'var(--bg-subtle)', borderRadius: 12, padding: 12 }}><div className="small" style={{ color: 'var(--text-2)', fontWeight: 500 }}><span className="dot" style={{ background: `var(--${best.sell_venue === 'kraken' ? 'kraken' : 'truefx'})` }} />Sell on {venueName(best.sell_venue)}</div><div className="num" style={{ fontSize: 18, fontWeight: 700 }}>{fmtPrice(best.sell_price, best.pair)}</div></div>
       </div>
-      <div className="row" style={{ margin: '14px 0' }}><span style={{ color: 'var(--text-2)' }}><Term word="Gap" def={GLOSS.gap} /></span><b className="num" style={{ fontSize: 15 }}>{best.gap_pips.toFixed(1)} <Term word="pips" def={GLOSS.pip} /></b>
-        <span className="small muted">{best.lasted_ms != null ? `lasted ${(best.lasted_ms / 1000).toFixed(1)} s` : ''}</span></div>
+      <div className="row" style={{ margin: '14px 0 4px' }}><span style={{ color: 'var(--text-2)' }}><Term word="Gap" def={GLOSS.gap} /></span><b className="num" style={{ fontSize: 15 }}>{best.gap_pips.toFixed(2)} <Term word="pips" def={GLOSS.pip} /></b>
+        <span className="small muted">{best.lasted_ms == null ? '' : best.lasted_ms < 500 ? 'seen on one price update' : `lasted ${(best.lasted_ms / 1000).toFixed(1)} s`}</span></div>
+      {best.full_diff_pips != null && best.usual_gap_pips != null && <div className="small muted" style={{ marginBottom: 12 }}>
+        The prices differ by {best.full_diff_pips.toFixed(1)} pips: {best.usual_gap_pips.toFixed(1)} is the usual offset between these venues, {best.gap_pips.toFixed(2)} is the unusual part Arbex counts as the gap.</div>}
+      <GapValue buy={best.buy_price} sell={best.sell_price} pair={best.pair} buyVenue={best.buy_venue} sellVenue={best.sell_venue} gapPips={best.gap_pips} />
       <div className="row"><b style={{ fontWeight: 500 }}><Term word="Confidence" def={GLOSS.confidence} /></b><span className="grow" /><b className="num" style={{ fontSize: 15 }}>{Math.round(best.confidence * 100)}%</b></div>
       <div className="bar" style={{ height: 8, margin: '6px 0 10px' }}><i style={{ width: `${Math.round(best.confidence * 100)}%` }} /></div>
       {pen > 0 && <div className="row small" style={{ color: 'var(--text-2)', marginBottom: 6 }}><Chip tone="busy">News risk</Chip>−{Math.round(pen * 100)} pts · {best.risk_reason}</div>}
       {stale > 0 && <div className="row small" style={{ color: 'var(--text-2)', marginBottom: 6 }}><Chip>Old quote</Chip>−{Math.round(stale * 100)} pts · one price was {((best.older_leg_age_ms || 0) / 1000).toFixed(1)} s old</div>}
-      {pen === 0 && stale === 0 && <div className="row small" style={{ color: 'var(--text-2)' }}><Chip tone="calm">No deductions</Chip>news calm and both prices fresh</div>}
-      <p className="small muted" style={{ margin: '14px 0' }}>Information only: Arbex shows opportunities, it never places trades.</p>
+      {pen === 0 && stale === 0 && (best.news_state === 'unavailable'
+        ? <div className="row small" style={{ color: 'var(--text-2)' }}><Chip tone="busy">News unavailable</Chip>the news service was not answering, so news could not be checked</div>
+        : best.news_state === 'learning'
+          ? <div className="row small" style={{ color: 'var(--text-2)' }}><Chip>No deductions</Chip>both prices fresh; Arbex is still learning normal news for this pair</div>
+          : <div className="row small" style={{ color: 'var(--text-2)' }}><Chip tone="calm">No deductions</Chip>news calm and both prices fresh</div>)}
+      <p className="small muted" style={{ margin: '14px 0' }}>Information only: Arbex shows opportunities, it never places trades. Money values are hypothetical.</p>
       <Link className="btn full" href="/opportunities">See all opportunities →</Link>
     </div>
   );
+}
+
+/** Feed mode and real price health: "Live prices" only while live venue quotes are arriving. */
+export function PriceStatusChip() {
+  const snap = useRetail((s) => s.snapshot);
+  const now = useNow(2000);
+  if (!snap) return <Chip>Connecting…</Chip>;
+  const stale = now > 0 && now - snap.as_of > 10_000;
+  const healthy = snap.prices?.healthy ?? 0, total = snap.prices?.total ?? 0;
+  if (stale) return <Chip tone="down">Arbex not responding</Chip>;
+  if (snap.feed.mode === 'replay') return <Chip tone="release">Replay of a recorded day</Chip>;
+  if (snap.feed.mode !== 'live') return <Chip tone="release">{snap.feed.mode || 'Unknown source'}</Chip>;
+  if (!total || healthy === 0) return <Chip tone="down">No live prices</Chip>;
+  if (healthy < total) return <Chip tone="busy">{`Live prices · ${healthy} of ${total} feeds`}</Chip>;
+  return <Chip tone="up">Live prices</Chip>;
 }
 
 export function MarketScreen() {
@@ -162,7 +185,7 @@ export function MarketScreen() {
       <div className="header">
         <div className="title"><h1>Market today</h1>
           <p className="sub">{now ? `${date.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' })} · ${hhmm(now)} local · ${date.toISOString().slice(11, 16)} UTC` : ' '}</p></div>
-        <Chip tone={snap?.feed.mode === 'live' ? 'up' : snap ? 'release' : ''}>{snap ? (snap.feed.mode === 'live' ? 'Live prices' : snap.feed.mode === 'replay' ? 'Replay of a recorded day' : snap.feed.mode || 'Connecting') : 'Connecting…'}</Chip>
+        <PriceStatusChip />
         <Chip>{snap ? `Updated ${ago(snap.as_of, now)}` : 'Waiting for data'}</Chip>
       </div>
       <ReleaseBanner />
@@ -184,6 +207,7 @@ export function MarketScreen() {
         </div>
         <div className="stack">
           <BestOpportunity />
+          <PnlCard />
           <div className="card"><div className="row" style={{ marginBottom: 12 }}><Icon name="info" /><h3>Words to know</h3></div>
             {([['Pip', GLOSS.pip], ['Arbitrage gap', GLOSS.gap], ['Release', GLOSS.release], ['Confidence', GLOSS.confidence]] as const).map(([t, d]) => (
               <div key={t} style={{ marginBottom: 10 }}><b style={{ fontSize: 13 }}>{t}</b><div className="small" style={{ color: 'var(--text-2)' }}>{d}</div></div>))}
