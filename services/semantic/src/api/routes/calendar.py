@@ -1,4 +1,4 @@
-"""GET /calendar/upcoming?currencies=USD,EUR&hours=24 — cached live economic calendar.
+"""GET /calendar/upcoming?currencies=USD,EUR&hours=24[&past_hours=48] — cached live economic calendar.
 
 Served by `market/economic_calendar.EconomicCalendar` when SEMANTIC_CURRENCY_BIAS is on;
 otherwise 501, like /currency-index. The handler only reads the in-memory cache, so it
@@ -35,9 +35,16 @@ class CalendarUpcomingRoute:
         if not 0.0 < hours <= MAX_HOURS:
             raise ApiRouteError(400, ApiErrorCode.VALIDATION_ERROR, f"hours must be in (0, {MAX_HOURS:g}].")
         include_unknown = str(params.get("include_unknown") or "").lower() in {"1", "true", "yes"}
+        try:
+            past_hours = float(params.get("past_hours") or 0.0)
+        except ValueError as exc:
+            raise ApiRouteError(400, ApiErrorCode.VALIDATION_ERROR, "past_hours must be a number.") from exc
+        if not 0.0 <= past_hours <= MAX_HOURS:
+            raise ApiRouteError(400, ApiErrorCode.VALIDATION_ERROR, f"past_hours must be in [0, {MAX_HOURS:g}].")
         return ApiResponseEnvelope(status_code=200, payload={
             "calendar": self._calendar.status(),
             "currencies": currencies,
             "hours": hours,
-            "releases": self._calendar.upcoming(currencies, hours, include_unknown=include_unknown),
+            "past_hours": past_hours,
+            "releases": self._calendar.upcoming(currencies, hours, include_unknown=include_unknown, past_hours=past_hours),
         })

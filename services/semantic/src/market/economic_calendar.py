@@ -238,7 +238,9 @@ class EconomicCalendar:
         }
 
     def upcoming(self, currencies: Iterable[str] | None = None, hours: float = 24.0,
-                 *, include_unknown: bool = False) -> list[dict[str, object]]:
+                 *, include_unknown: bool = False, past_hours: float = 0.0) -> list[dict[str, object]]:
+        """Releases from `past_hours` ago to `hours` ahead (past rows have a negative minutes_from_now).
+        Only the cached week is known, so past rows go back at most to the week's start."""
         now = self._clock()
         wanted = {c.upper() for c in currencies} if currencies else None
         with self._lock:
@@ -252,7 +254,7 @@ class EconomicCalendar:
                 if include_unknown:
                     out.append({**asdict(release), "minutes_from_now": None})
                 continue
-            if now <= ts <= now + hours * 3600:
+            if now - max(0.0, past_hours) * 3600 <= ts <= now + hours * 3600:
                 out.append({**asdict(release), "minutes_from_now": round((ts - now) / 60.0, 1)})
         return out
 

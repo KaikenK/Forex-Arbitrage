@@ -614,19 +614,21 @@ def build_router(ctx: UIContext) -> APIRouter:
 
     # -- calendar ---------------------------------------------------------------------------------
     @router.get("/calendar")
-    async def calendar(response: Response, hours: int = 168) -> Dict[str, Any]:
+    async def calendar(response: Response, hours: int = 168, past_hours: int = 0) -> Dict[str, Any]:
+        """Upcoming releases; with `past_hours`, also those already out (for "what happened")."""
         timer = _Timer()
         hours = max(1, min(hours, 168))
-        fresh = time.time() - calendar_cache["at"] < CALENDAR_TTL_S and calendar_cache["hours"] == hours
+        past_hours = max(0, min(past_hours, 168))
+        fresh = time.time() - calendar_cache["at"] < CALENDAR_TTL_S and calendar_cache["hours"] == (hours, past_hours)
         if not fresh:
             try:
                 payload = await asyncio.to_thread(
                     ctx.bridge._fetch_json, "/calendar/upcoming",
-                    {"currencies": ",".join(CURRENCIES), "hours": hours}, record=False)
-                calendar_cache.update(at=time.time(), hours=hours, payload={"available": True, **payload})
+                    {"currencies": ",".join(CURRENCIES), "hours": hours, "past_hours": past_hours}, record=False)
+                calendar_cache.update(at=time.time(), hours=(hours, past_hours), payload={"available": True, **payload})
             except Exception as exc:     # never raise at the REST boundary
                 stale = calendar_cache["payload"]
-                calendar_cache.update(at=time.time(), hours=hours, payload=(
+                calendar_cache.update(at=time.time(), hours=(hours, past_hours), payload=(
                     {**stale, "stale": True} if stale else
                     {"available": False, "releases": [], "detail": f"calendar unavailable: {exc}"}))
         out = calendar_cache["payload"]

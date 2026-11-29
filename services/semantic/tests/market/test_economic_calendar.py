@@ -74,6 +74,14 @@ def test_no_window_far_from_a_release_and_currency_filter(tmp_path: Path) -> Non
     assert RELEASE_WINDOW_BEFORE_MINUTES == 15.0 and RELEASE_WINDOW_AFTER_MINUTES == 10.0
 
 
+def test_recent_releases_come_back_with_past_hours(tmp_path: Path) -> None:
+    calendar = _calendar(tmp_path, GDP + timedelta(minutes=30))
+    assert all(r["event"] != "Advance GDP q/q" for r in calendar.upcoming(["USD"], 24))      # already out
+    recent = calendar.upcoming(["USD"], 1, past_hours=2)
+    gdp = next(r for r in recent if r["event"] == "Advance GDP q/q")
+    assert gdp["minutes_from_now"] == -30.0
+
+
 def test_fetch_budget_stale_cache_and_atomic_write(tmp_path: Path) -> None:
     calls = {"n": 0}
     raw = FIXTURE.read_bytes()
