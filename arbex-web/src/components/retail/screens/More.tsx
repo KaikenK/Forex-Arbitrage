@@ -202,6 +202,7 @@ export function StatusScreen() {
   const lastTick = useRetail((s) => s.lastTickAt);
   const [confirm, setConfirm] = useState<string | null>(null);
   const [switchMsg, setSwitchMsg] = useState<string | null>(null);
+  const [replayDay, setReplayDay] = useState<string | null>(null);
   const now = useNow(1000);
   const legs = ls?.legs || [];
   const healthy = legs.filter((l) => l.healthy).length;
@@ -241,16 +242,31 @@ export function StatusScreen() {
           </tbody></table></div>
       </div>
       <div className="card"><h3>Data source</h3><p className="lead" style={{ marginBottom: 14 }}>Switching the source stops live recording, so it sits behind a confirmation.</p>
-        <div className="tabs">{[['live', 'Live prices'], ['replay', 'Replay a recorded day'], ['synthetic', 'Practice data']].map(([m, t]) => <button key={m} className={`tab ${ls?.mode === m ? 'on' : ''}`} onClick={() => ls?.mode !== m && setConfirm(m)}>{t}</button>)}</div>
+        <div className="tabs">{[['live', 'Live prices'], ['replay', 'Replay a recorded day'], ['synthetic', 'Practice data']].map(([m, t]) => <button key={m} className={`tab ${ls?.mode === m ? 'on' : ''}`} onClick={async () => {
+          if (ls?.mode === m) return;
+          if (m === 'replay') {
+            // the newest recorded day before today (today's folder is usually near-empty)
+            try {
+              const r = await fetch(`${API_BASE}/feeds/mode`, { cache: 'no-store' });
+              const sessions: string[] = (await r.json())?.available?.replay?.sessions || [];
+              const today = new Date().toISOString().slice(0, 10);
+              const day = sessions.find((d) => d < today) || sessions[0] || null;
+              if (!day) { setSwitchMsg('No recorded day to replay yet.'); return; }
+              setReplayDay(day);
+            } catch { setSwitchMsg('Could not reach the backend.'); return; }
+          }
+          setConfirm(m);
+        }}>{t}</button>)}</div>
         {switchMsg && <p className="small" style={{ marginTop: 10, color: 'var(--text-2)' }}>{switchMsg}</p>}</div>
-      {confirm && <div className="modal-bg" onClick={() => setConfirm(null)}><div className="modal" onClick={(e) => e.stopPropagation()}><h3>Switch the data source?</h3>
-        <p className="sub" style={{ marginBottom: 18 }}>This stops recording live prices until you switch back. Opportunities on screen will come from the new source.</p>
+      {confirm && <div className="modal-bg" onClick={() => setConfirm(null)}><div className="modal" onClick={(e) => e.stopPropagation()}><h3>{confirm === 'replay' && replayDay ? `Replay ${replayDay}?` : 'Switch the data source?'}</h3>
+        <p className="sub" style={{ marginBottom: 18 }}>{confirm === 'replay' ? `Plays back the prices recorded on ${replayDay} on today’s clock. ` : ''}This stops recording live prices until you switch back. Opportunities on screen will come from the new source.</p>
         <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn ghost" onClick={() => setConfirm(null)}>Cancel</button>
           <button className="btn" onClick={async () => {
             const m = confirm; setConfirm(null); setSwitchMsg('Switching…');
             try {
-              const r = await fetch(`${API_BASE}/feeds/mode`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode: m }) });
-              setSwitchMsg(r.ok ? `Switched to ${m}.` : `The backend refused the switch (HTTP ${r.status}); the current source keeps running.`);
+              const body = m === 'replay' && replayDay ? { mode: m, session: replayDay } : { mode: m };
+              const r = await fetch(`${API_BASE}/feeds/mode`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+              setSwitchMsg(r.ok ? `Switched to ${m === 'replay' ? `a replay of ${replayDay}` : m}.` : `The backend refused the switch (HTTP ${r.status}); the current source keeps running.`);
             } catch { setSwitchMsg('Could not reach the backend; the current source keeps running.'); }
           }}>Switch source</button></div></div></div>}
     </main>
