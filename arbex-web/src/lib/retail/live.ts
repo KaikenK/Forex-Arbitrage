@@ -2,8 +2,8 @@
 // that fetches each /ui resource once for every screen. Started once by the app shell and kept
 // for the life of the tab, so navigating between screens never reconnects or refetches.
 import { useEffect } from 'react';
-import { getJson, SYMBOLS, WS_BASE, type BarsResp, type CalendarResp, type LedgerResp, type NewsResp, type OppsResp, type Snapshot } from './api';
-import { DEFAULT_SETTINGS, type LedgerSettings } from './ledger';
+import { getJson, SYMBOLS, WS_BASE, type BarsResp, type CalendarResp, type LedgerEpisode, type LedgerResp, type NewsResp, type OppsResp, type Snapshot } from './api';
+import { DEFAULT_SETTINGS, SETTINGS_KEY, type LedgerSettings } from './ledger';
 import { useRetail, type Quote } from './store';
 
 interface Job {
@@ -44,6 +44,18 @@ function jobs(): Job[] {
       name: 'ledger', every: 5000,
       path: () => `/ui/ledger?minutes=1440${lastLedgerAt ? `&since_ms=${lastLedgerAt - 15_000}` : ''}`,
       apply: (d) => { const r = d as LedgerResp; lastLedgerAt = r.as_of; st().addLedger(r.episodes, r.detections); },
+    },
+    {
+      // the most recent recorded day before today, shown when today has no gaps yet (weekends, early mornings)
+      name: 'last_session', every: 600_000, path: () => '/ui/ledger/days',
+      apply: (d) => {
+        const today = new Date().toISOString().slice(0, 10);
+        const day = ((d as { days: { day: string; bytes: number }[] }).days || []).find((x) => x.day < today && x.bytes > 0);
+        if (!day || st().lastSession?.day === day.day) return;
+        getJson<{ day: string; episodes: LedgerEpisode[]; detections: number }>(`/ui/ledger/day/${day.day}`)
+          .then((r) => st().set({ lastSession: { day: r.data.day, episodes: r.data.episodes, detections: r.data.detections } }))
+          .catch(() => { /* display only */ });
+      },
     },
     { name: 'news', every: 5000, path: () => '/ui/news?limit=120', apply: (d) => st().set({ news: d as NewsResp }) },
     { name: 'calendar', every: 300_000, path: () => '/ui/calendar?hours=168', apply: (d) => st().set({ calendar: d as CalendarResp }) },
@@ -135,7 +147,7 @@ export function startLive() {
   started = true;
   window.__arbexPerf = { wsOpens: 0, ticks: 0, msgs: 0, startedAt: Date.now(), tickAgeMs: [] };
   try {
-    const saved = JSON.parse(localStorage.getItem('arbex-ledger') || 'null') as Partial<LedgerSettings> | null;
+    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null') as Partial<LedgerSettings> | null;
     if (saved && typeof saved === 'object') useRetail.getState().set({ ledgerSettings: { ...DEFAULT_SETTINGS, ...saved } });
   } catch { /* storage unavailable or bad JSON: defaults */ }
   for (const job of jobs()) runJob(job);

@@ -2,7 +2,7 @@
 // screen paints from memory on navigation instead of waiting for a request.
 import { create } from 'zustand';
 import type { BarsResp, CalendarResp, LedgerEpisode, NewsResp, OppRow, Hourly, Snapshot } from './api';
-import { DEFAULT_SETTINGS, type LedgerSettings } from './ledger';
+import { DEFAULT_SETTINGS, SETTINGS_KEY, type LedgerSettings } from './ledger';
 
 export type Quote = [number, number, number]; // [time_ms, bid, ask]
 export type Theme = 'light' | 'dark' | null;
@@ -19,6 +19,7 @@ interface RetailState {
   ledger: LedgerEpisode[];            // hypothetical trades, one per gap episode, oldest first
   ledgerDetections: number;
   ledgerSettings: LedgerSettings;
+  lastSession: { day: string; episodes: LedgerEpisode[]; detections: number } | null;   // last recorded trading day
   bars: Record<string, BarsResp>;
   quotes: Record<string, Record<string, Quote[]>>; // symbol -> venue -> recent quotes (10 min)
   liveStatus: Record<string, unknown> | null;
@@ -51,7 +52,7 @@ const samples: Record<string, number[]> = {};
 
 export const useRetail = create<RetailState>((set, get) => ({
   snapshot: null, opps: [], hourly: [], news: null, calendar: null, bars: {}, quotes: {},
-  ledger: [], ledgerDetections: 0, ledgerSettings: DEFAULT_SETTINGS,
+  ledger: [], ledgerDetections: 0, ledgerSettings: DEFAULT_SETTINGS, lastSession: null,
   liveStatus: null, semMetrics: null, semStatus: null, wsConnected: false, lastTickAt: null, perf: {},
   theme: null, oppPair: 'EUR/USD', selectedOppId: null, articleId: null, newsFilter: 'All', panelOpen: true, pair: 'EUR/USD',
 
@@ -77,7 +78,7 @@ export const useRetail = create<RetailState>((set, get) => ({
   setLedgerSettings: (patch) => {
     const next = { ...get().ledgerSettings, ...patch };
     set({ ledgerSettings: next });
-    try { localStorage.setItem('arbex-ledger', JSON.stringify(next)); } catch { /* storage unavailable */ }
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(next)); } catch { /* storage unavailable */ }
   },
 
   addQuotes: (batch) => {

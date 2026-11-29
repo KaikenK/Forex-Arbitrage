@@ -7,7 +7,7 @@ import { decimals, type NewsItem, type PairSnap } from '@/lib/retail/api';
 import { NewsVsMovement, Sparkline } from '../charts';
 import { ArticleRowWide } from './shared';
 import { GapValue, PnlCard } from './Ledger';
-import { Chip, CCY_NAME, GLOSS, Icon, Term, ago, fmtPrice, hhmm, levelName, levelRank, levelTone, minutesText } from '../ui';
+import { Chip, CCY_NAME, GLOSS, Icon, Term, ago, fmtPrice, fxClosed, hhmm, levelName, levelRank, levelTone, minutesText, whenText } from '../ui';
 
 let hydrated = false;
 
@@ -124,9 +124,12 @@ function BestOpportunity() {
   const best = useRetail((s) => s.snapshot?.best_opportunity);
   const today = useRetail((s) => s.snapshot?.opportunities_today);
   const now = useNow(1000);
+  const market = fxClosed(now);
   if (!best) return (
     <div className="card"><h3>Best opportunity right now</h3>
-      <p className="lead" style={{ margin: '10px 0 14px' }}>No price gap in the last two minutes. Gaps between venues are rare and short; Arbex shows one here the moment it appears.</p>
+      <p className="lead" style={{ margin: '10px 0 14px' }}>{market.closed && market.reopensMs
+        ? `The currency market is closed, so there are no live gaps until it reopens (${whenText(market.reopensMs)}).`
+        : 'No price gap in the last two minutes. Gaps between venues are short; Arbex shows one here the moment it appears.'}</p>
       <div className="small muted">{today ? `${today.toLocaleString()} found so far today.` : 'None found yet today.'}</div>
       <Link className="btn full" href="/opportunities" style={{ marginTop: 14 }}>See today’s opportunities →</Link></div>
   );

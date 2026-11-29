@@ -74,6 +74,16 @@ export function ago(ms: number | null | undefined, now: number) {
 }
 export const minutesText = (m: number) => (m < 1 ? 'under a minute' : m < 60 ? `${Math.round(m)} min` : `${Math.floor(m / 60)} h ${Math.round(m % 60)} min`);
 
+/** Spot FX trades round the clock on weekdays: from Sunday 22:00 UTC to Friday 22:00 UTC. */
+export function fxClosed(now: number): { closed: boolean; reopensMs: number | null } {
+  if (!now) return { closed: false, reopensMs: null };
+  const d = new Date(now), day = d.getUTCDay(), h = d.getUTCHours();
+  const closed = day === 6 || (day === 5 && h >= 22) || (day === 0 && h < 22);
+  if (!closed) return { closed, reopensMs: null };
+  return { closed, reopensMs: Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + ((7 - day) % 7), 22) };
+}
+export const whenText = (ms: number) => new Date(ms).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+
 export function Empty({ children }: { children: ReactNode }) {
   return <div className="empty">{children}</div>;
 }

@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation';
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { startLive } from '@/lib/retail/live';
 import { useRetail, type Theme } from '@/lib/retail/store';
-import { Icon } from './ui';
+import { Icon, fxClosed, whenText } from './ui';
 import { useNow } from './screens/Market';
 
 const ROUTES: [string, string, string][] = [
@@ -70,6 +70,20 @@ function OutageBanner() {
   );
 }
 
+/** Weekend notice: venues barely update, so the screens are quiet for a known reason. */
+function MarketClosedBanner() {
+  const now = useNow(60_000);
+  const { closed, reopensMs } = fxClosed(now);
+  if (!closed || !reopensMs) return null;
+  return (
+    <div className="banner" style={{ background: 'var(--bg-subtle)', margin: '16px 24px 0' }}>
+      <Icon name="info" />
+      <div className="txt"><b>The currency market is closed for the weekend</b>
+        <p>It reopens {whenText(reopensMs)} your time (Sunday 22:00 UTC). Until then the venues barely update, so no new gaps appear; Arbex shows the last trading session instead where it can.</p></div>
+    </div>
+  );
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
   const path = usePathname();
   const dark = useIsDark();
@@ -110,6 +124,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <Link className="tab" href={path.startsWith('/status') ? '/connect' : '/status'}>{path.startsWith('/status') ? 'Venues' : 'Status'}</Link>
           </div>
           <OutageBanner />
+          <MarketClosedBanner />
           {children}
         </div>
       </div>
