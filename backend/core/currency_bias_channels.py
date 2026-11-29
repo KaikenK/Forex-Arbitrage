@@ -8,7 +8,7 @@ market is too jumpy to execute in:
 
   risk channel       expected volatility around news for the pair, RELATIVE to that pair's
                      normal level: risk_ratio = mean expected move per relevant, fresh
-                     headline in the last 60 min / the same mean over the last 24 h (the
+                     headline in the last 60 min / the same mean over the last 7 days (the
                      service computes both; before 2026-11-27 it was the hour's largest move
                      over the 24 h median, which sat above 1 on ordinary news). An absolute
                      threshold saturated on ordinary news (2026-10-25

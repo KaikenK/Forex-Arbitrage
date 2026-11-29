@@ -504,7 +504,7 @@ class CurrencyBiasTracker:
         # Shown to people: the largest still-decaying expected move of the last hour.
         expected_bps = max((abs(m) * 1e4 * core.decay((as_of - t) / 3600.0) for t, m, _ in recent), default=0.0)
         # The ratio compares like with like: the mean move per relevant headline in the last hour
-        # against the same mean over 24 h. It used to divide the hour's LARGEST move by the 24 h
+        # against the same mean over 7 days. It used to divide the hour's LARGEST move by the 24 h
         # MEDIAN, which sits well above 1 whenever an hour holds several headlines, so the penalty
         # was on for most opportunities and ranked them almost exactly as without it.
         recent_bps = [abs(m) * 1e4 for _, m, _ in recent]
