@@ -17,7 +17,7 @@ export function impactLabel(a: NewsItem): string {
 export function ArticleRowWide({ a }: { a: NewsItem }) {
   return (
     <Link href="/news" className="article" style={{ color: 'inherit' }} onClick={() => useRetail.getState().set({ articleId: a.id, panelOpen: true })}>
-      <span className="t num">{hhmm(a.received_ms)}</span>
+      <span className="t num">{hhmm(a.published_ms ?? a.received_ms)}</span>
       <span className="s">{a.source}</span>
       <span className="h">{a.headline}</span>
       <span className="tags">{a.currencies.map((c) => <Chip key={c}>{c}</Chip>)}<Chip tone={levelTone(a.level)}>{impactLabel(a)}</Chip></span>
@@ -29,7 +29,7 @@ export function ArticleRowCompact({ a, selected, onSelect }: { a: NewsItem; sele
   return (
     <div className={`article compact ${selected ? 'sel' : ''}`} onClick={() => onSelect(a.id)} role="button" tabIndex={0}
       onKeyDown={(e) => { if (e.key === 'Enter') onSelect(a.id); }}>
-      <span className="t num">{hhmm(a.received_ms)}</span>
+      <span className="t num">{hhmm(a.published_ms ?? a.received_ms)}</span>
       <span className="body"><span className="h">{a.headline}</span>
         <span className="meta"><span className="s">{a.source}</span>{a.currencies.map((c) => <Chip key={c}>{c}</Chip>)}<Chip tone={levelTone(a.level)}>{impactLabel(a)}</Chip></span></span>
     </div>

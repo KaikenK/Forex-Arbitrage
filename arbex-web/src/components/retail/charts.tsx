@@ -101,7 +101,7 @@ export const CumulativePnl = memo(function CumulativePnl({ series, startMs, endM
       <text transform={`translate(12 ${(top + bot) / 2}) rotate(-90)`} fontSize={11} fill="var(--text-3)" textAnchor="middle" fontFamily="Inter">Hypothetical USD, running total</text>
       {pt && <CrossReadout x={xs[i]} y={yV(pt.net)} top={top} bot={bot} left={L} right={R} W={W} lines={[
         ['', `${hhmm(pt.t, true)} · after ${i + 1} trade${i ? 's' : ''}`],
-        ['Gross', money(pt.gross), 'up'], ['Costs', money(-pt.costs), 'down'], ['Net', money(pt.net), pt.net >= 0 ? 'up' : 'down']]} />}
+        ['Value', money(pt.gross), 'up'], ['Fees', money(-pt.costs), 'down'], ['Net', money(pt.net), pt.net >= 0 ? 'up' : 'down']]} />}
       <rect x={L} y={top} width={R - L} height={bot - top} fill="transparent" />
     </svg>
   );
@@ -297,15 +297,17 @@ export const MomentChart = memo(function MomentChart({ bars, markMs, markLabel, 
 });
 
 /** Pair price from one-minute bars, headline markers on the line, headline counts underneath. */
-export const PairChart = memo(function PairChart({ bars, headlines, releases, byVenue, pair }: {
+export const PairChart = memo(function PairChart({ bars, headlines, releases, byVenue, pair, unusable }: {
   bars: [number, number, number, number, number, number][]; headlines: { atMs: number; tone: string; title: string }[]; releases: { atMs: number; label: string }[];
   byVenue?: Record<string, [number, number, number, number, number, number][]>; pair?: string;
+  /** venues with no usable price (bid and ask hundreds of pips apart): not drawn */
+  unusable?: string[];
 }) {
   const W = 760, H = 220, VB = 70, L = 62;
   const [hx, hover] = useHoverX(W);
   if (bars.length < 3) return <div className="spark-empty" style={{ height: H + VB }}>Arbex is building today’s price history for this pair (one point per minute from when it started).</div>;
   // every venue's line (the arbitrage gap is the distance between them); the scale covers them all
-  const venues = Object.entries(byVenue || {}).filter(([, b]) => b.length >= 2);
+  const venues = Object.entries(byVenue || {}).filter(([v, b]) => b.length >= 2 && !(unusable || []).includes(v));
   const lines = venues.length ? venues : [['price', bars] as [string, typeof bars]];
   const all = lines.flatMap(([, b]) => b);
   const s0 = Math.min(...lines.map(([, b]) => b[0][0])), s1 = Math.max(...lines.map(([, b]) => b[b.length - 1][0])) + 60_000;

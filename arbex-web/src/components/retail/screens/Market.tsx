@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
-import { useRetail, liveMid } from '@/lib/retail/store';
+import { useRetail, refMid } from '@/lib/retail/store';
 import { decimals, type NewsItem, type PairSnap } from '@/lib/retail/api';
 import { NewsVsMovement, Sparkline } from '../charts';
 import { ArticleRowWide } from './shared';
@@ -36,9 +36,9 @@ export function pairSentence(p: PairSnap) {
 
 function PairCard({ p }: { p: PairSnap }) {
   const quotes = useRetail((s) => s.quotes[p.symbol]);
-  const mid = liveMid(quotes) ?? p.mid;
+  const mid = refMid(quotes, p.pair) ?? p.mid;
   const spark = useMemo(() => {
-    const arr = quotes ? Object.values(quotes).sort((a, b) => b.length - a.length)[0] : undefined;
+    const arr = quotes ? (quotes.truefx?.length >= 4 ? quotes.truefx : Object.values(quotes).sort((a, b) => b.length - a.length)[0]) : undefined;
     if (!arr || arr.length < 4) return p.spark;
     const step = Math.max(1, Math.floor(arr.length / 40));
     return arr.filter((_, i) => i % step === 0).map((q) => (q[1] + q[2]) / 2);
@@ -145,7 +145,9 @@ function BestOpportunity() {
       <div className="row" style={{ margin: '14px 0 4px' }}><span style={{ color: 'var(--text-2)' }}><Term word="Gap" def={GLOSS.gap} /></span><b className="num" style={{ fontSize: 15 }}>{best.gap_pips.toFixed(2)} <Term word="pips" def={GLOSS.pip} /></b>
         <span className="small muted">{best.lasted_ms == null ? '' : best.lasted_ms < 500 ? 'seen on one price update' : `lasted ${(best.lasted_ms / 1000).toFixed(1)} s`}</span></div>
       {best.full_diff_pips != null && best.usual_gap_pips != null && <div className="small muted" style={{ marginBottom: 12 }}>
-        The prices differ by {best.full_diff_pips.toFixed(1)} pips: {best.usual_gap_pips.toFixed(1)} is the usual offset between these venues, {best.gap_pips.toFixed(2)} is the unusual part Arbex counts as the gap.</div>}
+        {best.usual_gap_pips >= 0
+          ? `The sell price is ${best.full_diff_pips.toFixed(1)} pips above the buy price; it is usually ${best.usual_gap_pips.toFixed(1)} pips above, so ${best.gap_pips.toFixed(2)} pips is the unusual part Arbex counts as the gap.`
+          : `The sell price is ${best.full_diff_pips >= 0 ? `${best.full_diff_pips.toFixed(1)} pips above` : `${Math.abs(best.full_diff_pips).toFixed(1)} pips below`} the buy price; it is usually ${Math.abs(best.usual_gap_pips).toFixed(1)} pips below, so it is ${best.gap_pips.toFixed(2)} pips higher than usual: that is the gap.`}</div>}
       <GapValue buy={best.buy_price} sell={best.sell_price} pair={best.pair} buyVenue={best.buy_venue} sellVenue={best.sell_venue} gapPips={best.gap_pips} />
       <div className="row"><b style={{ fontWeight: 500 }}><Term word="Confidence" def={GLOSS.confidence} /></b><span className="grow" /><b className="num" style={{ fontSize: 15 }}>{Math.round(best.confidence * 100)}%</b></div>
       <div className="bar" style={{ height: 8, margin: '6px 0 10px' }}><i style={{ width: `${Math.round(best.confidence * 100)}%` }} /></div>
@@ -181,7 +183,10 @@ export function MarketScreen() {
   const snap = useRetail((s) => s.snapshot);
   const news = useRetail((s) => s.news);
   const now = useNow(1000);
-  const top = useMemo<NewsItem[]>(() => (news?.items || []).filter((i) => i.level !== 'not_fx').slice(0, 5), [news]);
+  // FX headlines published in the last day, newest by publication time (feeds re-send old stories)
+  const top = useMemo<NewsItem[]>(() => (news?.items || [])
+    .filter((i) => i.level !== 'not_fx' && (!now || now - (i.published_ms ?? i.received_ms ?? 0) < 86_400_000))
+    .sort((a, b) => (b.published_ms ?? b.received_ms ?? 0) - (a.published_ms ?? a.received_ms ?? 0)).slice(0, 5), [news, now]);
   const date = new Date(now);
   return (
     <main className="main">

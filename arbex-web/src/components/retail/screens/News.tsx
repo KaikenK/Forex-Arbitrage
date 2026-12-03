@@ -114,11 +114,14 @@ export function NewsScreen() {
   const items = useMemo(() => (news?.items || []).filter((a) =>
     filter === 'Other news' ? a.level === 'not_fx'
       : a.level === 'not_fx' ? false
-      : filter === 'All' ? true : filter === 'Big move likely' ? a.level === 'busy' || a.level === 'very_busy' : filter === 'Releases' ? !!a.release : a.currencies.includes(filter)), [news, filter]);
+      : filter === 'All' ? true : filter === 'Big move likely' ? a.level === 'busy' || a.level === 'very_busy' : filter === 'Releases' ? !!a.release : a.currencies.includes(filter))
+    // by publication time: a feed re-sending a days-old story must not put it at the top
+    .sort((x, y) => (y.published_ms ?? y.received_ms ?? 0) - (x.published_ms ?? x.received_ms ?? 0)), [news, filter]);
   const selected = (news?.items || []).find((a) => a.id === articleId) || items[0];
+  // (the list is newest first by publication time; the panel opens on the newest)
   const groups = useMemo(() => {
     const g: [string, NewsItem[]][] = [['LAST 15 MINUTES', []], ['LAST HOUR', []], ['EARLIER', []]];
-    for (const a of items) { const age = now - (a.received_ms || 0); g[age < 900_000 ? 0 : age < 3_600_000 ? 1 : 2][1].push(a); }
+    for (const a of items) { const age = now - (a.published_ms ?? a.received_ms ?? 0); g[age < 900_000 ? 0 : age < 3_600_000 ? 1 : 2][1].push(a); }
     return g.filter(([, xs]) => xs.length);
   }, [items, now]);
   const eur = news?.pairs['EUR/USD'];

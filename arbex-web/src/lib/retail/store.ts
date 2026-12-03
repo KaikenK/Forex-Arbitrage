@@ -108,6 +108,22 @@ export const useRetail = create<RetailState>((set, get) => ({
   },
 }));
 
+/**
+ * The pair's headline price from the live quote stream: TrueFX (the interbank market) when its latest quote
+ * is fresh and usable, else another venue with a usable spread. Averaging venues gave a price neither quotes
+ * (they sit 2-8 pips apart, and Kraken's USD/JPY bid and ask are hundreds of pips apart).
+ */
+export function refMid(quotes: Record<string, Quote[]> | undefined, pair: string, maxAgeMs = 15_000): number | null {
+  if (!quotes) return null;
+  const pip = pair.includes('JPY') ? 0.01 : 0.0001, now = Date.now();
+  const venues = Object.keys(quotes).sort((a, b) => (a === 'truefx' ? -1 : b === 'truefx' ? 1 : 0));
+  for (const v of venues) {
+    const q = quotes[v][quotes[v].length - 1];
+    if (q && q[1] && q[2] && now - q[0] <= maxAgeMs && (q[2] - q[1]) / pip <= 20) return (q[1] + q[2]) / 2;
+  }
+  return null;
+}
+
 /** Latest mid across venues for a symbol, from the live quote stream. */
 export function liveMid(quotes: Record<string, Quote[]> | undefined): number | null {
   if (!quotes) return null;
