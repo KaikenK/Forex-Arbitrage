@@ -9,7 +9,7 @@ import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { useRetail } from '@/lib/retail/store';
 import type { LedgerEpisode } from '@/lib/retail/api';
-import { FEE_PRESETS, NOTIONALS, feeFromPerMillion, feePerMillion, summarise, tradeValue, usd, type LedgerSettings, type LedgerSummary } from '@/lib/retail/ledger';
+import { FEE_PRESETS, NOTIONALS, feeFromPerMillion, feePerMillion, isTaken, summarise, tradeValue, usd, type LedgerSettings, type LedgerSummary } from '@/lib/retail/ledger';
 import { CumulativePnl } from '../charts';
 import { Chip, GLOSS, Term, fmtPrice, hhmm } from '../ui';
 import { useNow } from './Market';
@@ -44,9 +44,10 @@ export function useLedger(pair?: string) {
 }
 
 export function verdict(s: LedgerSummary, st: LedgerSettings) {
-  if (!s.trades) return 'No price gaps detected yet.';
-  return `Arbex detected ${s.trades.toLocaleString()} price gaps. Taking each once at ${notionalText(st.notional)}, they were worth ${usd(s.gross)}; `
-    + `after an assumed fee of ${feeText(st)}, that is ${usd(s.net)} (${s.profitable.toLocaleString()} of ${s.trades.toLocaleString()} trades made money).`;
+  if (!s.detected) return 'No price gaps detected yet.';
+  return `Arbex detected ${s.detected.toLocaleString()} price gaps and takes one only when it is worth more than its fees at that moment. `
+    + `${s.trades.toLocaleString()} were taken at ${notionalText(st.notional)}, worth ${usd(s.gross)}, ${usd(s.net)} after an assumed fee of ${feeText(st)}; `
+    + `${s.skipped.toLocaleString()} were smaller than the fee and skipped.`;
 }
 
 /** Market screen: money made from the gaps detected. */
@@ -55,7 +56,7 @@ export function PnlCard() {
   return (
     <div className="card">
       <div className="card-head"><div><h3>Money made from detected gaps {when}</h3>
-        <p className="lead">{s.trades ? `${s.trades.toLocaleString()} gaps, each taken once at ${notionalText(st.notional)}.` : 'Every gap Arbex detects is valued the moment it is found.'}</p></div><Chip>Hypothetical</Chip></div>
+        <p className="lead">{s.detected ? `${s.trades.toLocaleString()} gaps taken at ${notionalText(st.notional)}; ${s.skipped.toLocaleString()} smaller than the fee were skipped.` : 'Every gap Arbex detects is valued the moment it is found.'}</p></div><Chip>Hypothetical</Chip></div>
       <div className="row" style={{ alignItems: 'baseline', gap: 10, margin: '2px 0 12px' }}>
         <span className="num" style={{ fontSize: 32, fontWeight: 700, color: `var(--${s.net >= 0 ? 'up' : 'down'})` }}>{usd(s.net)}</span>
         <span className="small muted">net, after fees</span>
@@ -112,10 +113,10 @@ export function PnlSection({ pair }: { pair?: string }) {
       <div className="card-head"><div><h3>Money made from detected gaps {when}</h3>
         <p className="lead">Each gap is taken once, the moment Arbex first detects it, at {notionalText(st.notional)}. {HYPO_NOTE}</p></div><Chip>Hypothetical</Chip></div>
       <div className="grid g4" style={{ marginBottom: 14 }}>
-        <div className="card stat"><div className="lbl">Gaps detected</div><div className="val num">{s.trades.toLocaleString()}</div><div className="cap">{pair || 'all pairs'} · seen in {detections.toLocaleString()} price checks</div></div>
-        <div className="card stat"><div className="lbl">Value of the gaps</div><div className="val num" style={{ color: 'var(--up)' }}>{usd(s.gross)}</div><div className="cap">price difference captured</div></div>
+        <div className="card stat"><div className="lbl">Gaps taken</div><div className="val num">{s.trades.toLocaleString()}</div><div className="cap">of {s.detected.toLocaleString()} detected ({pair || 'all pairs'}); {s.skipped.toLocaleString()} smaller than the fee skipped</div></div>
+        <div className="card stat"><div className="lbl">Value of the gaps taken</div><div className="val num" style={{ color: 'var(--up)' }}>{usd(s.gross)}</div><div className="cap">price difference captured · seen in {detections.toLocaleString()} price checks</div></div>
         <div className="card stat"><div className="lbl">Trading fees (assumed)</div><div className="val num" style={{ color: 'var(--down)' }}>{usd(-s.costs)}</div><div className="cap">{feeText(st)}</div></div>
-        <div className="card stat"><div className="lbl">Net made</div><div className="val num" style={{ color: `var(--${s.net >= 0 ? 'up' : 'down'})` }}>{usd(s.net)}</div><div className="cap">{s.profitable.toLocaleString()} of {s.trades.toLocaleString()} trades made money</div></div>
+        <div className="card stat"><div className="lbl">Net made</div><div className="val num" style={{ color: `var(--${s.net >= 0 ? 'up' : 'down'})` }}>{usd(s.net)}</div><div className="cap">only gaps worth more than their fees are taken</div></div>
       </div>
       <p style={{ margin: '0 0 12px' }}><b>{verdict(s, st)}</b></p>
       <div className="grid split-420" style={{ alignItems: 'start' }}>
@@ -126,13 +127,13 @@ export function PnlSection({ pair }: { pair?: string }) {
       <div className="table-wrap" style={{ marginTop: 16 }}><table><thead><tr><th>Time</th><th>Pair</th><th>Buy at</th><th>Sell at</th>
         <th><Term word="Gap" def={GLOSS.gap} /></th>
         <th style={{ textAlign: 'right' }}>Value</th><th style={{ textAlign: 'right' }}>Fee</th><th style={{ textAlign: 'right' }}>Net</th><th className="hide-sm">Seen</th></tr></thead><tbody>
-        {latest.map((e: LedgerEpisode) => { const v = tradeValue(e, st); return (
+        {latest.map((e: LedgerEpisode) => { const v = tradeValue(e, st), taken = isTaken(e, st); return (
           <tr key={e.id}><td className="num muted">{hhmm(e.start_ms, true)}</td><td><b>{e.pair}</b></td>
             <td className="num">{venueName(e.buy_venue)} {fmtPrice(e.buy_price, e.pair)}</td><td className="num">{venueName(e.sell_venue)} {fmtPrice(e.sell_price, e.pair)}</td>
             <td className="num">{e.gap_pips.toFixed(2)} <Term word="pips" def={GLOSS.pip} /></td>
             <td className="num" style={{ textAlign: 'right', color: 'var(--up)' }}>{usd(v.gross, 2)}</td>
             <td className="num" style={{ textAlign: 'right', color: 'var(--down)' }}>{usd(-v.costs, 2)}</td>
-            <td className="num" style={{ textAlign: 'right', fontWeight: 700, color: `var(--${v.net >= 0 ? 'up' : 'down'})` }}>{usd(v.net, 2)}</td>
+            <td className="num" style={{ textAlign: 'right', fontWeight: 700, color: taken ? 'var(--up)' : 'var(--text-3)' }}>{taken ? usd(v.net, 2) : <span title={`Worth ${usd(v.gross, 2)}, less than the ${usd(v.costs, 2)} fee`}>skipped</span>}</td>
             <td className="num muted hide-sm">{e.detections}× · {((e.end_ms - e.start_ms) / 1000).toFixed(1)} s</td></tr>); })}
         {!latest.length && <tr><td colSpan={9} className="muted">No gaps yet. A gap appears here the moment Arbex detects one.</td></tr>}
       </tbody></table></div>
@@ -152,6 +153,8 @@ export function GapValue({ buy, sell, pair, buyVenue, sellVenue, gapPips }: { bu
   if (!Number.isFinite(v.net)) return null;
   return (
     <div className="small" style={{ color: 'var(--text-2)', marginBottom: 8 }}><Chip>Hypothetical</Chip>{' '}
-      On {notionalText(st.notional)}: worth <b style={{ color: 'var(--up)' }}>{usd(v.gross, 2)}</b> · fee {usd(-v.costs, 2)} · net <b style={{ color: `var(--${v.net >= 0 ? 'up' : 'down'})` }}>{usd(v.net, 2)}</b></div>
+      On {notionalText(st.notional)}: worth <b style={{ color: 'var(--up)' }}>{usd(v.gross, 2)}</b> · fee {usd(-v.costs, 2)} · {v.net > 0
+        ? <>net <b style={{ color: 'var(--up)' }}>{usd(v.net, 2)}</b></>
+        : <b>skipped: smaller than the fee</b>}</div>
   );
 }

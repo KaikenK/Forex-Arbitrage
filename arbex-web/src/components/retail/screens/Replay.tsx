@@ -75,7 +75,7 @@ function eventsUpTo(c: Case, t: number, st: LedgerSettings) {
   }
   for (const e of c.episodes) if (e.start_ms <= t) {
     const v = summarise([e], st);
-    ev.push({ at: e.start_ms, tone: 'accent', label: 'Gap', text: `${venueName(e.buy_venue)} → ${venueName(e.sell_venue)} · ${e.gap_pips.toFixed(2)} pips · worth ${usd(v.gross, 2)}, net ${usd(v.net, 2)}` });
+    ev.push({ at: e.start_ms, tone: 'accent', label: 'Gap', text: `${venueName(e.buy_venue)} → ${venueName(e.sell_venue)} · ${e.gap_pips.toFixed(2)} pips · ${v.trades ? `taken: worth ${usd(v.gross, 2)}, net ${usd(v.net, 2)}` : 'skipped: smaller than the fee'}` });
   }
   return ev.sort((a, b) => b.at - a.at).slice(0, 40);
 }
@@ -159,12 +159,12 @@ export function ReplayScreen() {
           <div className="stack">
             <div className="card"><h3 style={{ marginBottom: 10 }}>So far</h3>
               <div className="grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                {([['Gaps detected', tally.trades.toLocaleString(), ''], ['Price checks with a gap', detections.toLocaleString(), ''],
+                {([['Gaps taken', `${tally.trades.toLocaleString()} of ${tally.detected.toLocaleString()}`, ''], ['Price checks with a gap', detections.toLocaleString(), ''],
                   ['Value of the gaps', usd(tally.gross), 'up'], ['Net after assumed fees', usd(tally.net), tally.net >= 0 ? 'up' : 'down']] as const).map(([k, v, tone]) => (
                   <div key={k} style={{ background: 'var(--bg-subtle)', borderRadius: 12, padding: 12 }}><div className="small" style={{ color: 'var(--text-2)', fontWeight: 500 }}>{k}</div>
                     <div className="num" style={{ fontSize: 20, fontWeight: 700, color: tone ? `var(--${tone})` : undefined }}>{v}</div></div>))}
               </div>
-              <p className="small muted" style={{ margin: '10px 0 0' }}>Hypothetical: each gap taken once at the prices seen, {usd(st.notional)} a trade, fees as set on the Opportunities screen.</p></div>
+              <p className="small muted" style={{ margin: '10px 0 0' }}>Hypothetical: a gap is taken once, at the prices seen, only if it is worth more than its fees ({usd(st.notional)} a trade, fees as set on the Opportunities screen).</p></div>
             <div className="card"><h3 style={{ marginBottom: 6 }}>{c.releases.length ? 'Price move since the release' : 'Price move since the start'}</h3>
               <div className="num" style={{ fontSize: 28, fontWeight: 700 }}>{move != null ? `${move > 0 ? '+' : move < 0 ? '−' : ''}${Math.abs(move).toFixed(1)} bps` : '—'}</div>
               <p className="small muted" style={{ margin: '6px 0 0' }}>{c.pair}, measured from the recorded {c.quotes.truefx?.length ? 'TrueFX' : 'venue'} price{c.releases.length ? ` at ${hhmm(anchor)} (${c.releases[0].currency} ${c.releases[0].event})` : ''} to the playhead.</p></div>

@@ -38,19 +38,29 @@ export function tradeValue(e: LedgerEpisode, s: LedgerSettings): TradeValue {
 }
 
 export interface LedgerSummary {
-  trades: number; gross: number; costs: number; net: number; profitable: number;
+  /** gaps taken (worth more than their fees) and gaps skipped (too small), out of `detected` */
+  trades: number; skipped: number; detected: number;
+  gross: number; costs: number; net: number; profitable: number;
   /** fee per leg (fraction) at which the median trade would break even, both legs charged alike */
   breakEvenFee: number | null;
   series: { t: number; gross: number; costs: number; net: number }[];   // cumulative, oldest first
 }
 
+/**
+ * The trading rule (owner's choice, 3 Dec 2026): a gap is taken only if it is worth more than its fees.
+ * Both are known the moment the gap is found (its size at first detection and the fee setting), so this
+ * is a decision made at detection time, not hindsight. Smaller gaps are skipped and counted.
+ */
+export const isTaken = (e: LedgerEpisode, s: LedgerSettings) => tradeValue(e, s).net > 0;
+
 export function summarise(episodes: LedgerEpisode[], s: LedgerSettings): LedgerSummary {
   const sorted = episodes.slice().sort((a, b) => a.start_ms - b.start_ms);
-  let gross = 0, costs = 0, net = 0, profitable = 0;
+  let gross = 0, costs = 0, net = 0, profitable = 0, skipped = 0;
   const series: LedgerSummary['series'] = [];
   const be: number[] = [];
   for (const e of sorted) {
     const v = tradeValue(e, s);
+    if (v.net <= 0) { skipped++; continue; }
     gross += v.gross; costs += v.costs; net += v.net;
     if (v.net > 0) profitable++;
     series.push({ t: e.start_ms, gross, costs, net });
@@ -58,7 +68,8 @@ export function summarise(episodes: LedgerEpisode[], s: LedgerSettings): LedgerS
     if (e.notional_usd_per_unit > 0) be.push(perUnit / e.notional_usd_per_unit / 2);
   }
   be.sort((a, b) => a - b);
-  return { trades: sorted.length, gross, costs, net, profitable, breakEvenFee: be.length ? be[Math.floor(be.length / 2)] : null, series };
+  return { trades: sorted.length - skipped, skipped, detected: sorted.length, gross, costs, net, profitable,
+    breakEvenFee: be.length ? be[Math.floor(be.length / 2)] : null, series };
 }
 
 export const usd = (v: number, digits = 0) => {

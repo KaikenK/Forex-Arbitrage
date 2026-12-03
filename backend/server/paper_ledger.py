@@ -117,10 +117,15 @@ def trade_value(ep: Mapping[str, Any], *, notional: float, kraken_fee: float = K
     return {"gross": gross, "costs": costs, "net": gross - costs}
 
 
-def summarise(episodes: Iterable[Mapping[str, Any]], **kwargs: Any) -> Dict[str, Any]:
-    totals = {"trades": 0, "gross": 0.0, "costs": 0.0, "net": 0.0, "profitable": 0}
+def summarise(episodes: Iterable[Mapping[str, Any]], *, take_only_profitable: bool = True, **kwargs: Any) -> Dict[str, Any]:
+    """Totals over the gaps taken. By default a gap is taken only if it is worth more than its fees (decided at
+    detection: its first-detection size and the fee are both known then); smaller gaps are counted as skipped."""
+    totals = {"trades": 0, "skipped": 0, "gross": 0.0, "costs": 0.0, "net": 0.0, "profitable": 0}
     for ep in episodes:
         v = trade_value(ep, **kwargs)
+        if take_only_profitable and v["net"] <= 0:
+            totals["skipped"] += 1
+            continue
         totals["trades"] += 1
         for k in ("gross", "costs", "net"):
             totals[k] += v[k]

@@ -56,6 +56,12 @@ def test_costs_are_per_leg_and_kraken_fees_dominate():
     assert free["net"] == pytest.approx(0.3 * 0.0001 * 100_000)              # the detected gap only, no costs
     totals = pl.summarise([ep, ep], notional=100_000, kraken_fee=0, other_fee=0)
     assert totals["trades"] == 2 and totals["profitable"] == 2 and totals["gross"] == pytest.approx(60.0)
+    # a gap smaller than its fees is skipped (decided at detection), unless every gap is taken
+    small = pl.build_episodes([_row(1, buy=1.08450, sell=1.08451, gap=0.01)])[0]       # 0.1 pip: $1 on 100k
+    taken = pl.summarise([ep, small], notional=100_000, kraken_fee=0.00001, other_fee=0.00001)
+    assert taken["trades"] == 1 and taken["skipped"] == 1 and taken["net"] > 0
+    every = pl.summarise([ep, small], notional=100_000, kraken_fee=0.00001, other_fee=0.00001, take_only_profitable=False)
+    assert every["trades"] == 2 and every["skipped"] == 0 and every["net"] < taken["net"]
 
 
 def test_compact_row_shows_how_the_prices_add_up_and_when_news_was_down():
