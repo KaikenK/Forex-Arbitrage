@@ -29,12 +29,30 @@ export function PairsScreen() {
   // a venue whose bid and ask are hundreds of pips apart has no usable price (Kraken's USD/JPY book)
   const unusable = (p?.venues || []).filter((v) => (v.spread_pips ?? 0) > 20).map((v) => v.venue);
   const items = useMemo(() => (news?.items || []).filter((a) => a.relevant_pairs.includes(pair)), [news, pair]);
-  const headlines = items.filter((a) => a.received_ms).map((a) => ({ atMs: a.received_ms!, tone: levelTone(a.level) || 'calm', title: `${hhmm(a.received_ms)} ${a.headline}` }));
+  // Placed at publication time, as the news pulse is: when the news service starts it reads every feed's
+  // backlog at once, so placing headlines by arrival stacked the whole day's news at the start-up minute
+  // (a fake "busy" spike). Headlines without a publication time are left out, as in the pulse.
+  const headlines = items.filter((a) => a.published_ms).map((a) => {
+    const at = Math.min(a.published_ms!, a.received_ms ?? a.published_ms!);
+    const late = a.received_ms != null && a.received_ms - at > 2 * 60_000;
+    return { atMs: at, tone: levelTone(a.level) || 'calm', title: `${hhmm(at)} ${a.headline}${late ? ` (Arbex received it at ${hhmm(a.received_ms)})` : ''}` };
+  });
   const [b, q] = pair.split('/');
   const releases = (cal?.releases || []).filter((r) => (r.currency === b || r.currency === q) && r.impact?.toLowerCase().startsWith('high'));
+  // today's high- and medium-impact releases for this pair's currencies (the calendar keeps the last 72 h);
+  // releases at the same minute share one line
+  const marks = useMemo(() => {
+    const byTime = new Map<number, { atMs: number; label: string; high: boolean; n: number }>();
+    for (const r of cal?.releases || []) {
+      const imp = (r.impact || '').toLowerCase(), at = Date.parse(r.utc);
+      if (!(r.currency === b || r.currency === q) || !(imp.startsWith('high') || imp.startsWith('medium')) || !(at <= now)) continue;
+      const m = byTime.get(at);
+      if (!m) byTime.set(at, { atMs: at, label: `${r.currency} ${r.event}`, high: imp.startsWith('high'), n: 1 });
+      else { m.n++; if (imp.startsWith('high') && !m.high) { m.high = true; m.label = `${r.currency} ${r.event}`; } }
+    }
+    return [...byTime.values()].sort((x, y) => x.atMs - y.atMs).map((m) => ({ atMs: m.atMs, high: m.high, label: m.n > 1 ? `${m.label} +${m.n - 1}` : m.label }));
+  }, [cal, b, q, now]);
   const next = releases.filter((r) => Date.parse(r.utc) > now).sort((x, y) => Date.parse(x.utc) - Date.parse(y.utc))[0];
-  const lr = p?.news.last_release;
-  const marks = lr?.minutes_ago != null && lr.event ? [{ atMs: now - lr.minutes_ago * 60_000, label: lr.event }] : [];
   const change = p?.open && mid ? (mid - p.open.mid) / p.open.mid * 100 : null;
   const lv = levelRank(p?.news.level);
   return (
@@ -48,10 +66,10 @@ export function PairsScreen() {
         <div className="card stat"><div className="lbl">Next big release</div><div className="val" style={{ fontSize: 18, margin: '6px 0' }}>{next ? `${next.currency} ${next.event}` : '—'}</div><div className="cap">{next ? `in ${minutesText((Date.parse(next.utc) - now) / 60000)}` : 'none this week for these currencies'}</div></div>
       </div>
       <div className="grid split">
-        <div className="card"><div className="card-head"><div><h3>Price and news, today</h3><p className="lead">Both venues’ prices: they always sit a few pips apart, and Arbex flags a gap when they move further apart than usual. Circles mark headlines about {pair}; shaded periods had unusually many headlines.{fxClosed(now).closed ? ' The main currency market is closed: Kraken keeps trading at weekends in thin volume, so its line can jump.' : ''}</p></div><Chip>{bars?.bars.length ? `${hhmm(bars.bars[0][0])} – now` : 'building'}</Chip></div>
+        <div className="card"><div className="card-head"><div><h3>Price and news, today</h3><p className="lead">Both venues’ prices: they always sit a few pips apart, and Arbex flags a gap when they move further apart than usual. Circles mark headlines about {pair} at the time they were published, and the bars underneath count them; shaded periods had at least twice the usual number. Dashed lines are today’s scheduled releases.{fxClosed(now).closed ? ' The main currency market is closed: Kraken keeps trading at weekends in thin volume, so its line can jump.' : ''}</p></div><Chip>{bars?.bars.length ? `${hhmm(bars.bars[0][0])} – now` : 'building'}</Chip></div>
           <PairChart bars={bars?.bars || []} byVenue={bars?.by_venue} pair={pair} unusable={unusable} headlines={headlines} releases={marks} />
           <div className="legend">{(['kraken', 'truefx'] as const).map((v) => { const b = bars?.by_venue?.[v] || []; const last = b.length ? b[b.length - 1][0] : null; const stale = !last || now - last > 10 * 60_000; return (
-            <span key={v}><i className="line" style={{ background: `var(--${v})` }} />{v === 'truefx' ? 'TrueFX' : 'Kraken'}{unusable.includes(v) ? ': not drawn, no usable price (its buy and sell prices are far apart)' : stale ? (v === 'truefx' && fxClosed(now).closed ? ': no prices (FX market closed)' : last ? `: no prices since ${hhmm(last)}` : ': no prices yet') : ''}</span>); })}<span><i className="round" style={{ border: '2px solid var(--busy)', background: 'transparent' }} />Headline</span><span><i style={{ background: 'var(--busy-soft)' }} />More headlines than usual</span><span><i className="line" style={{ background: 'var(--release)' }} />Release</span></div></div>
+            <span key={v}><i className="line" style={{ background: `var(--${v})` }} />{v === 'truefx' ? 'TrueFX' : 'Kraken'}{unusable.includes(v) ? ': not drawn, no usable price (its buy and sell prices are far apart)' : stale ? (v === 'truefx' && fxClosed(now).closed ? ': no prices (FX market closed)' : last ? `: no prices since ${hhmm(last)}` : ': no prices yet') : ''}</span>); })}<span><i className="round" style={{ border: '2px solid var(--busy)', background: 'transparent' }} />Headline (colour: expected move vs normal)</span><span><i className="round" style={{ border: '2px solid var(--release)', background: 'transparent' }} />Headline reporting a release</span><span><i style={{ background: 'var(--busy-soft)' }} />At least twice the usual number of headlines</span><span><i className="line" style={{ background: 'var(--release)' }} />Release (fainter: medium impact)</span></div></div>
         <div className="stack">
           <div className="card"><h3>Right now</h3><p className="lead" style={{ marginBottom: 12 }}>{p ? pairSentence(p) : 'Loading…'}</p>
             <div className="row"><span className="small" style={{ color: 'var(--text-2)', fontWeight: 500 }}>News activity</span><span className="grow" /><Chip tone={levelTone(p?.news.level)}>{p?.news.ratio != null ? `${levelName(p.news.level)} · ${p.news.ratio.toFixed(1)}×` : 'Learning'}</Chip></div>

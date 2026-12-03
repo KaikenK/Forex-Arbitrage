@@ -300,7 +300,7 @@ export const MomentChart = memo(function MomentChart({ bars, markMs, markLabel, 
 
 /** Pair price from one-minute bars, headline markers on the line, headline counts underneath. */
 export const PairChart = memo(function PairChart({ bars, headlines, releases, byVenue, pair, unusable }: {
-  bars: [number, number, number, number, number, number][]; headlines: { atMs: number; tone: string; title: string }[]; releases: { atMs: number; label: string }[];
+  bars: [number, number, number, number, number, number][]; headlines: { atMs: number; tone: string; title: string }[]; releases: { atMs: number; label: string; high?: boolean }[];
   byVenue?: Record<string, [number, number, number, number, number, number][]>; pair?: string;
   /** venues with no usable price (bid and ask hundreds of pips apart): not drawn */
   unusable?: string[];
@@ -328,16 +328,29 @@ export const PairChart = memo(function PairChart({ bars, headlines, releases, by
   const i = hx != null && hx >= L ? nearestIndex(xs, hx) : -1;
   const hb = i >= 0 ? bars[i] : null;
   const near = hb ? headlines.filter((hl) => hl.atMs >= hb[0] - 60_000 && hl.atMs < hb[0] + 120_000) : [];
+  const bucketMin = bucket / 60_000;
+  const bucketText = bucketMin < 1.5 ? `${Math.round(bucketMin * 60)} s` : bucketMin < 90 ? `${Math.round(bucketMin)} min` : `${(bucketMin / 60).toFixed(1)} h`;
+  // release labels: flipped left near the right edge, and dropped to a second row when two would overlap
+  const shown = releases.filter((r) => r.atMs >= s0 && r.atMs <= s1);
+  const rowEnd = [-Infinity, -Infinity];
+  const labelled = shown.map((r) => {
+    const rx = x(r.atMs), wpx = Math.min(220, r.label.length * 6.2), left = rx > W - wpx - 10;
+    const a = left ? rx - 6 - wpx : rx + 6, row = a > rowEnd[0] ? 0 : a > rowEnd[1] ? 1 : -1;
+    if (row >= 0) rowEnd[row] = a + wpx + 8;
+    return { ...r, rx, left, row };
+  });
   return (
     <svg {...svgProps(W, H + VB + 34)} {...hover}>
       {counts.map((c, k) => (c >= avg * 2 && c >= 2 ? <rect key={`b${k}`} x={L + k * bw} y={0} width={bw} height={H + VB + 10} fill="var(--busy-soft)" opacity={0.8} /> : null))}
       {yTicks.map((v) => <g key={v}><line x1={L} x2={W} y1={y(v)} y2={y(v)} stroke="var(--grid)" /><text x={L - 6} y={y(v) + 4} fontSize={11} fill="var(--text-3)" textAnchor="end">{v.toFixed(dp)}</text></g>)}
-      {releases.filter((r) => r.atMs >= s0 && r.atMs <= s1).map((r, k) => <g key={`r${k}`}><line x1={x(r.atMs)} x2={x(r.atMs)} y1={0} y2={H + VB + 10} stroke="var(--release)" strokeWidth={2} strokeDasharray="5 4" /><text x={x(r.atMs) + 6} y={14} fontSize={11} fontFamily="Inter" fontWeight={600} fill="var(--release)">{r.label}</text></g>)}
+      {labelled.map((r, k) => <g key={`r${k}`} opacity={r.high === false ? 0.55 : 1}><line x1={r.rx} x2={r.rx} y1={0} y2={H + VB + 10} stroke="var(--release)" strokeWidth={r.high === false ? 1.5 : 2} strokeDasharray="5 4"><title>{`${hhmm(r.atMs)} ${r.label}`}</title></line>
+        {r.row >= 0 && <text x={r.left ? r.rx - 6 : r.rx + 6} y={14 + r.row * 14} textAnchor={r.left ? 'end' : 'start'} fontSize={11} fontFamily="Inter" fontWeight={600} fill="var(--release)">{r.label}</text>}</g>)}
       {lines.map(([v, b]) => <polyline key={v} points={b.map((r) => `${x(r[0] + 30_000).toFixed(1)},${y(r[4]).toFixed(1)}`).join(' ')} fill="none" stroke={venueColour(v)} strokeWidth={2.2} strokeLinejoin="round" opacity={lines.length > 1 ? 0.9 : 1} />)}
       {headlines.filter((hl) => hl.atMs >= s0 && hl.atMs <= s1).slice(0, 60).map((hl, k) => <circle key={`h${k}`} cx={x(hl.atMs)} cy={y(closeAt(hl.atMs))} r={5.5} fill="var(--bg-surface)" stroke={toneVar(hl.tone)} strokeWidth={2.5}><title>{hl.title}</title></circle>)}
-      {counts.map((c, k) => { const hh = VB * c / maxC, t = c >= avg * 2 && c >= 2 ? 'vbusy' : c > avg ? 'busy' : 'calm'; return <rect key={`v${k}`} x={L + k * bw + 2} y={H + 10 + VB - hh} width={bw - 4} height={hh} rx={2} fill={toneVar(t)} fillOpacity={t === 'calm' ? 0.5 : 0.8} />; })}
+      {/* headlines per slice: blue = usual, gold = above today's average (2 or more), orange = at least twice it */}
+      {counts.map((c, k) => { const hh = VB * c / maxC, t = c >= avg * 2 && c >= 2 ? 'vbusy' : c > avg && c >= 2 ? 'busy' : 'calm'; return <rect key={`v${k}`} x={L + k * bw + 2} y={H + 10 + VB - hh} width={bw - 4} height={hh} rx={2} fill={toneVar(t)} fillOpacity={t === 'calm' ? 0.5 : 0.8}><title>{`${hhmm(s0 + k * bucket)}–${hhmm(s0 + (k + 1) * bucket)}: ${c} headline${c === 1 ? '' : 's'}`}</title></rect>; })}
       {timeTicks(s0, s1).map((t) => <text key={t} x={x(t)} y={H + VB + 28} fontSize={11} fill="var(--text-3)" textAnchor="middle">{hhmm(t)}</text>)}
-      <text x={L} y={H + 24} fontSize={11} fontFamily="Inter" fill="var(--text-3)">Headlines about this pair</text>
+      <text x={L} y={H + 24} fontSize={11} fontFamily="Inter" fill="var(--text-3)">{`Headlines about this pair, per ${bucketText} (by publication time)`}</text>
       {hb && <CrossReadout x={xs[i]} y={y(hb[4])} top={0} bot={H} left={L} right={W} W={W} lines={[
         ['', hhmm(hb[0])],
         ...(lines.length > 1
