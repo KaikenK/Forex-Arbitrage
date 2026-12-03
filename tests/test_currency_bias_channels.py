@@ -93,7 +93,7 @@ def test_channels_are_independent():
     risky_but_neutral = _pair(bias=0.1, label="neutral", confidence=0.8, expected=24.0, ratio=2.0)
     assert ch.risk_channel(calm_but_directional).penalty == 0.0, "at or below normal: no risk penalty"
     assert ch.direction_channel(calm_but_directional, +1).penalty == pytest.approx(0.01 * 2.0 * 0.8)
-    assert ch.risk_channel(risky_but_neutral).penalty == pytest.approx(ch.RISK_CAP * 0.5), "2x normal: half"
+    assert ch.risk_channel(risky_but_neutral).penalty == pytest.approx(ch.RISK_CAP / 3), "2x normal: a third"
     assert ch.direction_channel(risky_but_neutral, +1).penalty == 0.0
 
 
@@ -103,7 +103,9 @@ def test_risk_is_relative_to_the_pairs_normal_level_and_zero_while_warming_up():
     assert ch.risk_channel(_pair(expected=47.0, ratio=None)).penalty == 0.0, "unknown is not high"
     assert ch.risk_channel(_pair(expected=47.0, ratio=None)).reason.endswith("(baseline warming up)")
     assert ch.risk_channel(_pair(expected=90.0, ratio=3.0)).penalty == pytest.approx(ch.RISK_CAP)
-    assert ch.risk_channel(_pair(expected=40.0, ratio=1.5)).penalty == pytest.approx(ch.RISK_CAP * 0.25)
+    assert ch.risk_channel(_pair(expected=40.0, ratio=1.5)).penalty == 0.0, "1.5x: the start of busy, no penalty yet"
+    assert ch.risk_channel(_pair(expected=40.0, ratio=1.3)).penalty == 0.0, "calm news: no penalty"
+    assert ch.risk_channel(_pair(expected=40.0, ratio=2.25)).penalty == pytest.approx(ch.RISK_CAP * 0.5)
 
 
 def test_direction_is_zero_when_neutral_aligned_low_confidence_or_no_legging():

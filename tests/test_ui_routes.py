@@ -275,3 +275,13 @@ def test_reference_price_prefers_truefx_and_skips_unusable_books():
     assert ui_routes.reference_mid([kraken], fallback=1.0) == 1.0                 # no usable venue
     eur_k = {"venue": "kraken", "bid": 1.08104, "ask": 1.08105, "spread_pips": 0.1, "healthy": True}
     assert abs(ui_routes.reference_mid([eur_k, {**truefx, "healthy": False}]) - 1.081045) < 1e-9
+
+
+def test_quote_store_inserts_older_quotes_in_place():
+    s = ui_routes._QuoteSeries()
+    for t in (10_000, 11_000, 12_000):
+        s.add(t, 1.0, 1.1)
+    s.add(5_000, 0.9, 1.0)                 # re-read recording after live ticks: inserted, not dropped
+    s.add(11_000, 2.0, 2.1)                # already held: skipped
+    assert list(s.ts) == [5_000, 10_000, 11_000, 12_000] and s.bid[2] == 1.0
+    assert [p[0] for p in s.window(9_000, 11_500)] == [5_000, 10_000, 11_000]

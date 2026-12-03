@@ -111,7 +111,13 @@ class _QuoteSeries:
 
     def add(self, ts: float, bid: float, ask: float) -> None:
         if self.ts and ts <= self.ts[-1]:
-            return                     # already have it (recording and tick buffer overlap)
+            # older than the newest: the recording is re-read after live ticks arrived (start-up, feed
+            # switch). Insert it in place; a quote already held (same time) is skipped.
+            i = bisect.bisect_left(self.ts, ts)
+            if i < len(self.ts) and self.ts[i] == ts:
+                return
+            self.ts.insert(i, ts); self.bid.insert(i, bid); self.ask.insert(i, ask)
+            return
         self.ts.append(ts); self.bid.append(bid); self.ask.append(ask)
         if len(self.ts) > self.CAP + 5_000:
             cut = len(self.ts) - self.CAP
@@ -828,8 +834,9 @@ def build_router(ctx: UIContext) -> APIRouter:
         # FX headlines only: most of the feed is general business news (about 4 in 5 items). Counted at
         # publication time when the feed gives one: a restart re-delivers the feed's backlog, which
         # counted at arrival made a fake "much busier" spike.
-        stamps = [(it.get("published_ms") or it["received_ms"]) for it in items
-                  if it.get("received_ms") and it.get("level") != "not_fx"]
+        # Only headlines that carry a publication time: the rest are dated by arrival, and a start-up
+        # reads every feed's backlog at once, which made a one-bar "much busier" spike.
+        stamps = [it["published_ms"] for it in items if it.get("published_ms") and it.get("level") != "not_fx"]
         pulse = [0] * 24      # FX headlines per 5 minutes over the last 2 hours, oldest first
         for ts in stamps:
             age = now_ms - ts

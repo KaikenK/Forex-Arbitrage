@@ -16,7 +16,10 @@ market is too jumpy to execute in:
                      Plus a high-impact release scheduled within minutes or just out (the
                      service's live calendar sets release_proximity only inside its window:
                      15 min before, 10 min after). Penalty in confidence units:
-                       RISK_CAP x clip((risk_ratio - 1) / RISK_RATIO_SPAN, 0, 1)
+                       RISK_CAP x clip((risk_ratio - RISK_RATIO_START) / RISK_RATIO_SPAN, 0, 1)
+                     It starts where the screens start calling news "busy" (1.5x normal) and is full at 3x
+                     ("very busy"). Until 2026-12-03 it started at 1x, so on calm days (ratios 1.1-1.4x) almost
+                     every gap lost a point while the same screen said "Calm".
                        + RELEASE_PENALTY when release_proximity is known (capped as a whole).
                      No magnitude penalty while the baseline is warming up (unknown risk is
                      not treated as high risk).
@@ -50,7 +53,8 @@ from typing import Any, Callable, Dict, Optional
 logger = logging.getLogger(__name__)
 
 RISK_CAP = 0.06
-RISK_RATIO_SPAN = 2.0                 # full magnitude penalty at 3x the pair's normal expected move
+RISK_RATIO_START = 1.5                # no magnitude penalty below 1.5x normal (calm news)
+RISK_RATIO_SPAN = 1.5                 # full magnitude penalty at 3x the pair's normal expected move
 RELEASE_PENALTY = 0.03
 DIRECTION_CAP = 0.03
 DIRECTION_SLOPE = 0.01
@@ -91,7 +95,7 @@ def risk_channel(pair_payload: Optional[Dict[str, Any]]) -> ChannelResult:
         reason = f"expected move {expected:.1f} bps (baseline warming up)"
     else:
         ratio = float(ratio)
-        penalty = RISK_CAP * min(1.0, max(0.0, (ratio - 1.0) / RISK_RATIO_SPAN))
+        penalty = RISK_CAP * min(1.0, max(0.0, (ratio - RISK_RATIO_START) / RISK_RATIO_SPAN))
         reason = f"expected move {expected:.1f} bps, {ratio:.1f}x normal"
     proximity = risk.get("release_proximity")
     if proximity is not None:
