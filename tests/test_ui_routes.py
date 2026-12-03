@@ -266,3 +266,12 @@ def test_recorded_day_rows_hourly_and_quotes(tmp_path):
     q = c.get(f"/ui/quotes/EURUSD?from_ms={t0 - 5000}&to_ms={t0 + 5000}&day=2026-11-26").json()
     assert {s["venue"] for s in q["series"]} == {"kraken", "truefx"} and len(q["series"][0]["points"]) == 12
     assert c.get("/ui/opportunities/day/2026-01-01").json()["available"] is False
+
+
+def test_reference_price_prefers_truefx_and_skips_unusable_books():
+    kraken = {"venue": "kraken", "bid": 158.58, "ask": 162.33, "spread_pips": 375.0, "healthy": True}
+    truefx = {"venue": "truefx", "bid": 160.562, "ask": 160.567, "spread_pips": 0.5, "healthy": True}
+    assert abs(ui_routes.reference_mid([kraken, truefx]) - 160.5645) < 1e-9
+    assert ui_routes.reference_mid([kraken], fallback=1.0) == 1.0                 # no usable venue
+    eur_k = {"venue": "kraken", "bid": 1.08104, "ask": 1.08105, "spread_pips": 0.1, "healthy": True}
+    assert abs(ui_routes.reference_mid([eur_k, {**truefx, "healthy": False}]) - 1.081045) < 1e-9

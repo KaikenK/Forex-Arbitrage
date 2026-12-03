@@ -42,6 +42,24 @@ NEWS_TTL_S = 2.0
 FOLD_EVERY_S = 5.0         # tick buffers hold minutes, so folding every few seconds loses nothing
 
 
+MAX_USABLE_SPREAD_PIPS = 20.0   # a venue quoting wider than this has no usable price (Kraken's USD/JPY book)
+
+
+def reference_mid(venues: List[Dict[str, Any]], fallback: Optional[float] = None) -> Optional[float]:
+    """The pair's headline price: TrueFX (the interbank market) when healthy, else another healthy venue
+    with a usable spread. Averaging venues gave a price neither quotes (they sit 2-8 pips apart, and
+    Kraken's USD/JPY bid and ask are hundreds of pips apart)."""
+    def usable(v: Dict[str, Any]) -> bool:
+        spread = _f(v.get("spread_pips"))
+        return bool(v.get("healthy")) and _f(v.get("bid")) is not None and _f(v.get("ask")) is not None and (
+            spread is None or spread <= MAX_USABLE_SPREAD_PIPS)
+    ranked = sorted((v for v in venues if usable(v)), key=lambda v: v.get("venue") != "truefx")
+    if ranked:
+        v = ranked[0]
+        return (_f(v["bid"]) + _f(v["ask"])) / 2
+    return fallback
+
+
 def pair_name(symbol: str) -> str:
     s = str(symbol).replace("/", "").upper()
     return f"{s[:3]}/{s[3:]}" if len(s) == 6 else str(symbol)
@@ -234,7 +252,7 @@ class UIState:
         """First quote of each symbol in today's recording, if the recorder is on."""
         if spot_file is None or not spot_file.is_file():
             return
-        seen: Dict[str, Dict[str, Any]] = {}
+        first: Dict[tuple, Dict[str, Any]] = {}
         try:
             with spot_file.open("r", encoding="utf-8") as fh:
                 for i, line in enumerate(fh):
@@ -244,12 +262,17 @@ class UIState:
                         q = json.loads(line)
                     except ValueError:
                         continue
-                    sym = q.get("symbol")
+                    sym, venue = q.get("symbol"), str(q.get("provider"))
                     bid, ask, ts = _f(q.get("bid")), _f(q.get("ask")), q.get("recv_ts_ms")
-                    if sym and sym not in seen and bid and ask and ts:
-                        seen[sym] = {"mid": (bid + ask) / 2, "ts_ms": int(ts)}
+                    if sym and (sym, venue) not in first and bid and ask and ts:
+                        spread = (ask - bid) / (0.01 if str(sym).endswith("JPY") else 0.0001)
+                        if spread <= MAX_USABLE_SPREAD_PIPS:
+                            first[(sym, venue)] = {"mid": (bid + ask) / 2, "ts_ms": int(ts)}
         except OSError:
             return
+        seen: Dict[str, Dict[str, Any]] = {}
+        for (sym, venue), v in sorted(first.items(), key=lambda kv: kv[0][1] != "truefx"):
+            seen.setdefault(sym, v)            # the same reference venue as the live price
         for sym, v in seen.items():
             day = datetime.fromtimestamp(v["ts_ms"] / 1000, UTC).strftime("%Y-%m-%d")
             cur = self._day_open.get(sym)
@@ -518,9 +541,8 @@ def build_router(ctx: UIContext) -> APIRouter:
                 "id": leg.get("id"), "venue": venue_of(leg.get("id", "")), "bid": leg.get("bid"), "ask": leg.get("ask"),
                 "age_ms": leg.get("age_ms"), "healthy": leg.get("healthy"), "spread_pips": leg.get("spread_pips"),
             } for leg in legs if leg.get("symbol") == symbol]
-            mids = [(_f(v["bid"]) + _f(v["ask"])) / 2 for v in venues if _f(v["bid"]) and _f(v["ask"])]
             tick = ticks.get(symbol) or {}
-            mid = _f(tick.get("mid")) or (sum(mids) / len(mids) if mids else None)
+            mid = reference_mid(venues, _f(tick.get("mid")))
             ctx.state.observe_mid(symbol, mid, now_ms)
             opened = ctx.state.day_open(symbol)
             change_pct = ((mid - opened["mid"]) / opened["mid"] * 100) if (mid and opened) else None

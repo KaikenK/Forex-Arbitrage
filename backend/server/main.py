@@ -1042,6 +1042,7 @@ app.add_middleware(
     allow_origins=["*"],  # In production, specify your frontend domain
     allow_credentials=True,
     allow_methods=["*"],
+    expose_headers=["Server-Timing"],   # the dashboard's Status screen reads it (server time per request)
     allow_headers=["*"],
 )
 
