@@ -192,9 +192,11 @@ export const VenueGap = memo(function VenueGap({ sell, buy, sellName, buyName, s
   const colourOf = (v: string) => `var(--${v === 'kraken' ? 'kraken' : 'truefx'})`;   // by venue, never by role
   const VW = 600, VH = 200, L = 62, s0 = centerMs - spanMs / 2, s1 = centerMs + spanMs / 2;
   const [hx, hover] = useHoverX(VW);
-  const inWin = (q: Quote) => q[0] >= s0 - 5000 && q[0] <= s1;
-  const S = sell.filter(inWin), B = buy.filter(inWin);
-  if (S.length < 2 || B.length < 2) return <div className="spark-empty" style={{ height: VH }}>Not enough recent prices from both venues for this moment.</div>;
+  // the points inside the window plus the price in force at its start (a venue can be slow to update)
+  const inForce = (qs: Quote[]) => { const before = qs.filter((q) => q[0] < s0); const inside = qs.filter((q) => q[0] >= s0 && q[0] <= s1);
+    return before.length ? [before[before.length - 1], ...inside] : inside; };
+  const S = inForce(sell), B = inForce(buy);
+  if (!S.length || !B.length || S.length + B.length < 3) return <div className="spark-empty" style={{ height: VH }}>Not enough prices from both venues around this moment.</div>;
   const pipSz = pair.includes('JPY') ? 0.01 : 0.0001, usual = usualPips * pipSz;
   const vals = [...S.map((q) => q[1]), ...B.map((q) => q[2]), ...B.map((q) => q[2] + usual)];
   const lo = Math.min(...vals), hi = Math.max(...vals), pad = (hi - lo || 1e-5) * 0.25;

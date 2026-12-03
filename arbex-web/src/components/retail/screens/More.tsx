@@ -206,6 +206,7 @@ export function StatusScreen() {
   const [confirm, setConfirm] = useState<string | null>(null);
   const [switchMsg, setSwitchMsg] = useState<string | null>(null);
   const [replayDay, setReplayDay] = useState<string | null>(null);
+  const [replayChoices, setReplayChoices] = useState<{ day: string; gaps: boolean; today: boolean }[]>([]);
   const now = useNow(1000);
   const legs = ls?.legs || [];
   const healthy = legs.filter((l) => l.healthy).length;
@@ -258,6 +259,9 @@ export function StatusScreen() {
               const withGaps = days.find((d) => d.day < today && d.bytes > 100_000 && sessions.includes(d.day));
               const day = withGaps?.day || sessions.find((d) => d < today) || sessions[0] || null;
               if (!day) { setSwitchMsg('No recorded day to replay yet.'); return; }
+              // every recorded day can be chosen; the label says whether gaps were recorded that day
+              const size = new Map(days.map((d) => [d.day, d.bytes]));
+              setReplayChoices(sessions.map((d) => ({ day: d, gaps: (size.get(d) || 0) > 100_000, today: d === today })));
               setReplayDay(day);
             } catch { setSwitchMsg('Could not reach the backend.'); return; }
           }
@@ -265,7 +269,11 @@ export function StatusScreen() {
         }}>{t}</button>)}</div>
         {switchMsg && <p className="small" style={{ marginTop: 10, color: 'var(--text-2)' }}>{switchMsg}</p>}</div>
       {confirm && <div className="modal-bg" onClick={() => setConfirm(null)}><div className="modal" onClick={(e) => e.stopPropagation()}><h3>{confirm === 'replay' && replayDay ? `Replay ${replayDay}?` : 'Switch the data source?'}</h3>
-        <p className="sub" style={{ marginBottom: 18 }}>{confirm === 'replay' ? `Plays back the prices recorded on ${replayDay} on today’s clock. ` : ''}This stops recording live prices until you switch back. Opportunities on screen will come from the new source.</p>
+        {confirm === 'replay' && replayChoices.length > 0 && <div className="field" style={{ marginBottom: 12 }}><label htmlFor="replay-day">Recorded day</label>
+          <select id="replay-day" value={replayDay ?? ''} onChange={(e) => setReplayDay(e.target.value)}>
+            {replayChoices.map((c) => <option key={c.day} value={c.day}>{`${new Date(`${c.day}T12:00:00Z`).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}${c.today ? ' (today, so far)' : ''}${c.gaps ? ' · gaps recorded' : ' · few or no gaps'}`}</option>)}
+          </select></div>}
+        <p className="sub" style={{ marginBottom: 18 }}>{confirm === 'replay' ? `Plays back the prices recorded on ${replayDay} on today’s clock. The recordings themselves are only read, never changed. ` : ''}This stops recording live prices until you switch back. Opportunities on screen will come from the new source.</p>
         <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn ghost" onClick={() => setConfirm(null)}>Cancel</button>
           <button className="btn" onClick={async () => {
             const m = confirm; setConfirm(null); setSwitchMsg('Switching…');

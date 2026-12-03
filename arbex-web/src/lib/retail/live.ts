@@ -19,6 +19,7 @@ const kicks = new Set<() => void>();
 let started = false;
 let lastOppTs = 0;
 let lastLedgerAt = 0;
+let lastFeed = '';
 
 declare global {
   interface Window { __arbexPerf?: { wsOpens: number; ticks: number; msgs: number; startedAt: number; tickAgeMs: number[] } }
@@ -29,7 +30,22 @@ const venueOf = (id: string) => (id.split('_').filter((p) => p !== 'replay' && p
 function jobs(): Job[] {
   const st = useRetail.getState;
   return [
-    { name: 'snapshot', every: 2000, path: () => '/ui/snapshot', apply: (d) => st().set({ snapshot: d as Snapshot }) },
+    {
+      name: 'snapshot', every: 2000, path: () => '/ui/snapshot',
+      apply: (d) => {
+        const snap = d as Snapshot;
+        // a feed switch (live <-> replay): forget the old feed's prices, gaps and money in this tab too,
+        // or a replay's prices show up as spikes in the live charts (the backend resets its own state)
+        const feed = `${snap.feed?.mode}|${snap.feed?.replay_session ?? ''}`;
+        if (lastFeed && feed !== lastFeed) {
+          lastOppTs = 0; lastLedgerAt = 0;
+          st().set({ quotes: {}, opps: [], hourly: [], ledger: [], ledgerDetections: 0, bars: {}, selectedOppId: null });
+          kicks.forEach((k) => k());
+        }
+        lastFeed = feed;
+        st().set({ snapshot: snap });
+      },
+    },
     {
       name: 'opportunities', every: 1000,
       path: () => `/ui/opportunities?minutes=480&limit=5000${lastOppTs ? `&since_ms=${lastOppTs}` : ''}`,

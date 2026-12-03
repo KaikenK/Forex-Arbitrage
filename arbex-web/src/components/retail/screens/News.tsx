@@ -74,7 +74,7 @@ function Panel({ a }: { a: NewsItem | undefined }) {
       <div className="sec"><p className="label-up">Tone of the article</p>
         <div className="scale"><div className="mk" style={{ left: `${(Math.max(-1, Math.min(1, mood)) + 1) / 2 * 100}%`, background: `var(--${mood < -0.2 ? 'down' : mood > 0.2 ? 'up' : 'text-3'})` }} /></div>
         <div className="row small muted"><span>Negative</span><span className="grow" style={{ textAlign: 'center' }}>Neutral</span><span>Positive</span></div>
-        <p className="small" style={{ marginTop: 8 }}>Read as {mood < -0.2 ? 'negative' : mood > 0.2 ? 'positive' : 'neutral'}{a.drivers[0] ? ` (${a.drivers[0]})` : ''}. Shown for context only: our research found that the tone of an article does not predict which way the {ccy} goes next.</p></div>
+        <p className="small" style={{ marginTop: 8 }}>Read as {mood < -0.2 ? 'negative' : mood > 0.2 ? 'positive' : mood < -0.05 ? 'slightly negative' : mood > 0.05 ? 'slightly positive' : 'neutral'} (FinBERT tone {mood >= 0 ? '+' : '−'}{Math.abs(mood).toFixed(2)} on a −1 to +1 scale). Shown for context only: our research found that the tone of an article does not predict which way the {ccy} goes next.</p></div>
       {a.relevant_pairs.length > 0 && ratio != null && <div className="sec"><p className="label-up">How big a move could follow</p>
         <div className="row" style={{ gap: 12 }}><span className="num" style={{ fontSize: 30, fontWeight: 700, color: `var(--${levelTone(a.level) || 'text'})` }}>{ratio.toFixed(1)}×</span>
           <div><b style={{ fontSize: 13 }}>{ratio >= 1.5 ? 'bigger than' : 'about'} <Term word="normal" def={GLOSS.normal} /> for {topPair}</b>
