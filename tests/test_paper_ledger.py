@@ -96,3 +96,10 @@ def test_seed_rows_reloads_todays_recording_in_time_order(tmp_path):
     assert [r["ts_ms"] for r in state.rows] == sorted(r["ts_ms"] for r in state.rows)
     assert len(state.rows) == 6 and sum(h["count"] for h in state.hourly(None)) == 6
     assert state.seed_rows(tmp_path / "missing.jsonl") == 0
+
+
+def test_macro_headlines_name_the_country_currency():
+    assert ui_routes.macro_currencies("US Employers Unexpectedly Cut 6,000 Jobs, Unemployment Falls") == {"USD"}
+    assert ui_routes.macro_currencies("Japan CPI rises 0.3%") == {"JPY"}
+    assert ui_routes.macro_currencies("Apple shares fall as US tech stocks slide") == set()      # no indicator
+    assert ui_routes.macro_currencies("Tell us about your unemployment story") == set()          # "us", not "US"

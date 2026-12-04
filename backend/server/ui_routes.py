@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import bisect
 import json
+import re
 import statistics
 from array import array
 import time
@@ -917,8 +918,14 @@ def _merged_news(ctx: UIContext, limit: int, baselines: Dict[str, Optional[float
         # The text model scores every pair for every headline, so which currencies a headline is
         # about comes from the research tagger (the same one the study used), not from the scores.
         currencies = [c for c in _tag_currencies(it.get("headline") or "") if c in CURRENCIES]
+        # macro-data headlines name a country, not a currency ("US Employers Unexpectedly Cut 6,000 Jobs,
+        # Unemployment Falls" on 4 Dec): the news service already counts them for that currency's risk
+        # (currency_bias_tracker.macro_currencies), so the labels use the same rule
+        extra = macro_currencies(it.get("headline") or "")
         if it["release"] and it["release"].get("release_currency") in CURRENCIES:
-            currencies = sorted(set(currencies) | {it["release"]["release_currency"]})
+            extra.add(it["release"]["release_currency"])
+        if extra - set(currencies):
+            currencies = sorted(set(currencies) | (extra & set(CURRENCIES)))
         it["currencies"] = currencies
         it["relevant_pairs"] = [p for p in it["pairs"] if set(p.split("/")) & set(currencies)]
         ratios = [it["pairs"][p]["ratio_to_normal"] for p in it["relevant_pairs"]
@@ -928,6 +935,32 @@ def _merged_news(ctx: UIContext, limit: int, baselines: Dict[str, Optional[float
         it["level"] = "release" if it["release"] else ("not_fx" if not currencies else news_level(top))
         it["delay_ms"] = (it["received_ms"] - it["published_ms"]) if (it["received_ms"] and it["published_ms"]) else None
     return items
+
+
+# Mirror of services/semantic/src/market/currency_bias_tracker.py (MACRO_TERMS, COUNTRY_CURRENCY,
+# macro_currencies): a macro indicator plus a country names that country's currency. Kept identical, so
+# the labels on screen agree with what the risk channel counts.
+_MACRO_TERMS = re.compile(
+    r"\b(cpi|ppi|pmi|pce|gdp|inflation|payrolls?|non-farm|nonfarm|jobless claims|unemployment|employment change|"
+    r"retail sales|trade balance|trade deficit|trade surplus|current account|industrial production|"
+    r"consumer confidence|consumer sentiment|business confidence|ifo|zew|tankan|housing starts|durable goods|"
+    r"international transactions|rate decision|interest rates?|rate cut|rate hike|monetary policy)\b",
+    re.IGNORECASE)
+_COUNTRY_CURRENCY = tuple((re.compile(pattern, flags), code) for pattern, flags, code in (
+    (r"\bU\.?S\.?\b|\bUnited States\b|\bAmerican?\b", 0, "USD"),
+    (r"\b(euro area|euro zone|germany|german|france|french|italy|italian|spain|spanish)\b", re.IGNORECASE, "EUR"),
+    (r"\bU\.?K\.?\b|\b(britain|british|united kingdom)\b", re.IGNORECASE, "GBP"),
+    (r"\b(japan|japanese|tokyo)\b", re.IGNORECASE, "JPY"),
+    (r"\b(switzerland|swiss)\b", re.IGNORECASE, "CHF"),
+    (r"\b(india|indian)\b", re.IGNORECASE, "INR"),
+))
+
+
+def macro_currencies(text: str) -> set:
+    """Currencies of the countries a macro-data headline names (empty if it names no indicator)."""
+    if not _MACRO_TERMS.search(text or ""):
+        return set()
+    return {code for pattern, code in _COUNTRY_CURRENCY if pattern.search(text)}
 
 
 def _tag_currencies(text: str) -> List[str]:
