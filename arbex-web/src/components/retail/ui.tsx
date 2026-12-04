@@ -47,6 +47,48 @@ export function Term({ word, def }: { word: string; def: string }) {
   return <span className="term" data-def={def}>{word}</span>;
 }
 
+/** Which of several releases at the same minute names the line: high impact first, then the headline
+ *  number (a US jobs report is payrolls, hourly earnings and the unemployment rate together). */
+export const releaseRank = (r: { impact?: string | null; event: string }) =>
+  ((r.impact || '').toLowerCase().startsWith('high') ? 0 : 2) + (/non-farm|payroll|cpi|gdp|rate decision|interest rate/i.test(r.event) ? 0 : 1);
+
+/** The next release after `now`: releases at the same minute are one moment, named by releaseRank;
+ *  `others` is how many more come out with it. */
+export function nextRelease<T extends { utc: string; impact?: string | null; event: string }>(rels: T[], now: number): { r: T; others: number } | null {
+  const future = rels.filter((r) => Date.parse(r.utc) > now);
+  if (!future.length) return null;
+  const t = Math.min(...future.map((r) => Date.parse(r.utc)));
+  const same = future.filter((r) => Date.parse(r.utc) === t).sort((a, b) => releaseRank(a) - releaseRank(b));
+  return { r: same[0], others: same.length - 1 };
+}
+export const releaseName = (n: { r: { currency: string; event: string }; others: number }) =>
+  `${n.r.currency} ${n.r.event}${n.others ? ` and ${n.others} more` : ''}`;
+
+/** A release figure written like the calendar writes it ("92K", "0.3%"): `like` is the calendar's
+ *  forecast string; without one, the size of the number decides (payrolls arrive as -6000). */
+export function fmtFigure(v: unknown, like?: string | null): string {
+  if (v == null || v === '') return '—';
+  const n = typeof v === 'number' ? v : Number(v);
+  if (!Number.isFinite(n)) return String(v);
+  const unit = (like || '').trim().slice(-1).toUpperCase(), a = Math.abs(n);
+  const s = (x: number, d: number) => `${+x.toFixed(d)}`.replace(/^-/, '−');
+  if (unit === 'K' || (!like && a >= 1e3 && a < 1e6)) return `${s(n / 1e3, 1)}K`;
+  if (unit === 'M' || (!like && a >= 1e6 && a < 1e9)) return `${s(n / 1e6, 2)}M`;
+  if (unit === 'B' || (!like && a >= 1e9)) return `${s(n / 1e9, 2)}B`;
+  if (unit === '%') return `${s(n, 2)}%`;
+  return s(n, 2);
+}
+
+type PairNews = { ratio?: number | null; recent_items?: number | null; release_window?: unknown } | null | undefined;
+/** No relevant headline in the last hour: the ratio then reads 0.0, which means "no news to go on",
+ *  not "calm" (on 4 Dec it read "Calm 0.0x" for the two minutes right after the US jobs report). */
+export const noFreshNews = (n: PairNews) => !!n && n.recent_items === 0 && n.ratio != null;
+/** The after-release caution window (a big release came out up to 10 minutes ago), or null. */
+export const releaseJustOut = (n: PairNews) => {
+  const w = n?.release_window as { phase?: string; minutes?: number; currency?: string } | null | undefined;
+  return w && w.phase === 'post_release' ? w : null;
+};
+
 export const levelTone = (l: NewsLevel | undefined): Tone =>
   l === 'very_busy' ? 'vbusy' : l === 'busy' ? 'busy' : l === 'release' ? 'release' : l === 'calm' ? 'calm' : '';
 export const levelName = (l: NewsLevel | undefined) =>

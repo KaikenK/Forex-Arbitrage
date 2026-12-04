@@ -44,6 +44,9 @@ export interface LedgerSummary {
   /** fee per leg (fraction) at which the median trade would break even, both legs charged alike */
   breakEvenFee: number | null;
   series: { t: number; gross: number; costs: number; net: number }[];   // cumulative, oldest first
+  /** the part of `net` (and how many trades) from gaps found 15 min before to 10 min after a big release,
+   *  when one venue often lags the other: shown separately, never hidden or removed */
+  releaseNet: number; releaseTrades: number;
 }
 
 /**
@@ -55,7 +58,7 @@ export const isTaken = (e: LedgerEpisode, s: LedgerSettings) => tradeValue(e, s)
 
 export function summarise(episodes: LedgerEpisode[], s: LedgerSettings): LedgerSummary {
   const sorted = episodes.slice().sort((a, b) => a.start_ms - b.start_ms);
-  let gross = 0, costs = 0, net = 0, profitable = 0, skipped = 0;
+  let gross = 0, costs = 0, net = 0, profitable = 0, skipped = 0, releaseNet = 0, releaseTrades = 0;
   const series: LedgerSummary['series'] = [];
   const be: number[] = [];
   for (const e of sorted) {
@@ -63,13 +66,14 @@ export function summarise(episodes: LedgerEpisode[], s: LedgerSettings): LedgerS
     if (v.net <= 0) { skipped++; continue; }
     gross += v.gross; costs += v.costs; net += v.net;
     if (v.net > 0) profitable++;
+    if (e.release) { releaseNet += v.net; releaseTrades++; }
     series.push({ t: e.start_ms, gross, costs, net });
     const perUnit = s.basis === 'quoted' ? e.gross_usd_per_unit : e.unusual_usd_per_unit;
     if (e.notional_usd_per_unit > 0) be.push(perUnit / e.notional_usd_per_unit / 2);
   }
   be.sort((a, b) => a - b);
   return { trades: sorted.length - skipped, skipped, detected: sorted.length, gross, costs, net, profitable,
-    breakEvenFee: be.length ? be[Math.floor(be.length / 2)] : null, series };
+    breakEvenFee: be.length ? be[Math.floor(be.length / 2)] : null, series, releaseNet, releaseTrades };
 }
 
 export const usd = (v: number, digits = 0) => {

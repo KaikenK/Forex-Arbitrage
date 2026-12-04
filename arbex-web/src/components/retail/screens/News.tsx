@@ -10,7 +10,7 @@ import { pairForCurrency } from '@/lib/retail/reaction';
 import { SYMBOLS, pairOf } from '@/lib/retail/api';
 
 const TRACKED: string[] = SYMBOLS.map((s) => pairOf(s));
-import { CCY_NAME, Chip, GLOSS, Icon, Term, ago, hhmm, levelName, levelTone, minutesText } from '../ui';
+import { CCY_NAME, Chip, GLOSS, Icon, Term, ago, fmtFigure, hhmm, levelName, levelTone, minutesText } from '../ui';
 import { useNow } from './Market';
 
 const FILTERS = ['All', 'EUR', 'USD', 'GBP', 'JPY', 'CHF'];
@@ -19,7 +19,7 @@ function plainEnglish(a: NewsItem): string {
   const names = a.currencies.map((c) => CCY_NAME[c] || c);
   if (a.release) {
     const r = a.release;
-    return `This reports a scheduled number (${r.release_event || 'economic release'}). ${r.actual != null && r.forecast != null ? `It came in at ${r.actual} against ${r.forecast} expected. ` : ''}Prices react to numbers like this within about a minute, usually before articles are written.`;
+    return `This reports a scheduled number (${r.release_event || 'economic release'}). ${r.actual != null && r.forecast != null ? `It came in at ${fmtFigure(r.actual)} against ${fmtFigure(r.forecast)} expected. ` : ''}Prices react to numbers like this within about a minute, usually before articles are written.`;
   }
   if (!names.length) return 'This headline is not about a currency Arbex follows. Arbex reads it, but it does not change anything for your pairs.';
   const rel = a.relevant_pairs.filter((p) => a.pairs[p]?.ratio_to_normal != null);
@@ -37,6 +37,7 @@ function Panel({ a }: { a: NewsItem | undefined }) {
     || (a?.release?.release_currency ? pairForCurrency(a.release.release_currency) || undefined : undefined)
     || a?.relevant_pairs[0];
   const bars = useRetail((s) => (firstPair ? s.bars[symOf(firstPair)] : undefined));
+  const cal = useRetail((s) => s.calendar);
   const now = useNow(5000);
   const effect = useMemo(() => {
     if (!a?.received_ms) return null;
@@ -53,6 +54,8 @@ function Panel({ a }: { a: NewsItem | undefined }) {
   const ratio = topPair ? a.pairs[topPair].ratio_to_normal : null;
   const rel = a.release;
   const relMs = rel?.release_utc ? Date.parse(rel.release_utc) : null;
+  // written like the calendar writes it ("92K", "0.3%"), using the calendar row's forecast as the pattern
+  const like = rel ? cal?.releases.find((x) => x.event === rel.release_event && relMs != null && Math.abs(Date.parse(x.utc) - relMs) < 60_000)?.forecast ?? null : null;
   return (
     <aside className={`panel ${open ? '' : 'closed'}`} id="panel">
       <div className="row"><Chip>{a.source}</Chip><span className="small muted">{hhmm(a.received_ms)} · {ago(a.received_ms, now)}</span><span className="grow" />
@@ -63,7 +66,7 @@ function Panel({ a }: { a: NewsItem | undefined }) {
       <div className="sec"><p className="label-up">In plain English</p><p>{plainEnglish(a)}</p></div>
       {rel && <div className="sec"><p className="label-up">The release</p>
         <div className="row" style={{ marginBottom: 10 }}><Chip tone="release">{rel.release_event || 'Release'}</Chip>{relMs && <span className="small muted">published {hhmm(relMs)}</span>}</div>
-        <div className="vs"><div><div className="k">Expected</div><div className="v num">{String(rel.forecast ?? '—')}</div></div><div><div className="k">Actual</div><div className="v num">{String(rel.actual ?? '—')}</div></div><div><div className="k"><Term word="Surprise" def={GLOSS.surprise} /></div><div className="v num">{rel.standardized_surprise != null ? `${rel.standardized_surprise > 0 ? '+' : ''}${rel.standardized_surprise.toFixed(1)}σ` : '—'}</div></div></div>
+        <div className="vs"><div><div className="k">Expected</div><div className="v num">{like || fmtFigure(rel.forecast)}</div></div><div><div className="k">Actual</div><div className="v num">{fmtFigure(rel.actual, like)}</div></div><div><div className="k"><Term word="Surprise" def={GLOSS.surprise} /></div><div className="v num">{rel.standardized_surprise != null ? `${rel.standardized_surprise > 0 ? '+' : ''}${rel.standardized_surprise.toFixed(1)}σ` : '—'}</div></div></div>
         {rel.minutes_since_release != null && (rel.minutes_since_release >= 1
           ? <div className="effect" style={{ background: 'var(--release-soft)', marginTop: 10 }}><div className="big num" style={{ color: 'var(--release)', fontSize: 18 }}>{Math.round(rel.minutes_since_release)} min</div><div className="small" style={{ color: 'var(--text-2)' }}><b style={{ color: 'var(--text)', fontSize: 13 }}>Already priced in</b><br />This article arrived {Math.round(rel.minutes_since_release)} minutes after the number. Markets react within about one minute.</div></div>
           : <div className="effect" style={{ background: 'var(--release-soft)', marginTop: 10 }}><div className="big num" style={{ color: 'var(--release)', fontSize: 18 }}>&lt;1 min</div><div className="small" style={{ color: 'var(--text-2)' }}><b style={{ color: 'var(--text)', fontSize: 13 }}>Arrived within the first minute</b><br />The price may still be reacting: most of the move happens in the first minute after the number.</div></div>)}

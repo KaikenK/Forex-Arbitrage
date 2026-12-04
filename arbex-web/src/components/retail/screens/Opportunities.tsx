@@ -5,7 +5,7 @@ import { useRetail } from '@/lib/retail/store';
 import { getJson, symOf, type OppRow } from '@/lib/retail/api';
 import type { Quote } from '@/lib/retail/store';
 import { HourlyBars, OppTimeline, VenueGap } from '../charts';
-import { Chip, GLOSS, Term, fmtPrice, hhmm, pct } from '../ui';
+import { Chip, GLOSS, Term, fmtPrice, hhmm, pct, releaseRank } from '../ui';
 import { PriceStatusChip, useNow } from './Market';
 import { PnlSection } from './Ledger';
 
@@ -80,7 +80,6 @@ export function OpportunitiesScreen() {
   const hourlyAll = useRetail((s) => s.hourly);
   const selectedId = useRetail((s) => s.selectedOppId);
   const cal = useRetail((s) => s.calendar);
-  const snapPairs = useRetail((s) => s.snapshot?.pairs);
   const today = useRetail((s) => s.snapshot?.opportunities_today);
   const lastOpps = useRetail((s) => s.lastSessionOpps);
   const ledgerToday = useRetail((s) => s.ledger);
@@ -113,20 +112,30 @@ export function OpportunitiesScreen() {
 
   const endMs = isLast ? (base.length ? base[base.length - 1].ts_ms : now) : now;
   const windowStart = endMs - 8 * 3_600_000;
-  const shown = useMemo(() => rows.filter((r) => r.ts_ms >= windowStart).slice(-2500), [rows, windowStart]);
+  // after more than an hour with no gaps at all (Arbex off, or a dead market), start at the current run of
+  // gaps: a day axis with hours of nothing squeezed the session into the right edge
+  const { shown, quietFrom, quietTo } = useMemo(() => {
+    const inWindow = rows.filter((r) => r.ts_ms >= windowStart).slice(-2500);
+    let cut = -1;
+    for (let k = 1; k < inWindow.length; k++) if (inWindow[k].ts_ms - inWindow[k - 1].ts_ms > 60 * 60_000) cut = k;
+    return cut < 0 ? { shown: inWindow, quietFrom: null, quietTo: null }
+      : { shown: inWindow.slice(cut), quietFrom: inWindow[cut - 1].ts_ms, quietTo: inWindow[cut].ts_ms };
+  }, [rows, windowStart]);
   // the axis starts at the first dot drawn, so a capped list never leaves an empty left half
   const startMs = shown.length ? shown[0].ts_ms : now - 3_600_000;
   const dayStart = now ? Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), new Date(now).getUTCDate()) : 0;
   const pairToday = useMemo(() => (isLast ? rows.length : rows.filter((r) => r.ts_ms >= dayStart).length), [rows, dayStart, isLast]);
+  // high-impact releases from the calendar (it keeps the last 72 hours), one line per minute: a US jobs
+  // report is three numbers at once, and each pair's "last release" repeated the same moment
   const releases = useMemo(() => {
-    const out: { atMs: number; label: string }[] = [];
-    for (const p of snapPairs || []) {
-      const lr = p.news.last_release;
-      if (lr?.minutes_ago != null && lr.event) out.push({ atMs: now - lr.minutes_ago * 60_000, label: lr.event });
+    const byTime = new Map<number, { r: { currency: string; event: string; impact: string }; n: number }>();
+    for (const r of cal?.releases || []) {
+      if (!r.impact?.toLowerCase().startsWith('high')) continue;
+      const at = Date.parse(r.utc), g = byTime.get(at);
+      if (!g) byTime.set(at, { r, n: 1 }); else { g.n++; if (releaseRank(r) < releaseRank(g.r)) g.r = r; }
     }
-    for (const r of cal?.releases || []) if (r.impact?.toLowerCase().startsWith('high')) out.push({ atMs: Date.parse(r.utc), label: `${r.currency} ${r.event}` });
-    return out;
-  }, [snapPairs, cal, now]);
+    return [...byTime.entries()].map(([atMs, { r, n }]) => ({ atMs, label: `${r.currency} ${r.event}${n > 1 ? ` +${n - 1}` : ''}` }));
+  }, [cal]);
   const hourly = oppPair === 'All pairs' ? (isLast ? lastOpps!.hourly : hourlyAll) : null;
   const hourlyForPair = useMemo(() => {
     if (hourly) return hourly;
@@ -176,7 +185,7 @@ export function OpportunitiesScreen() {
       </div>
       <div className="card">
         <div className="card-head"><div><h3>{isLast ? `Every opportunity on ${lastDay}, with the news around it` : 'Every opportunity today, with the news around it'}</h3>
-          <p className="lead">Each dot is one detection: a gap seen on several price updates is a short run of dots. Higher = bigger gap. Bigger dot = more confidence. Orange dots were trusted less because the news was busy; shaded periods had news at 1.5× normal or more. Click a dot to see why.</p></div>
+          <p className="lead">Each dot is one detection: a gap seen on several price updates is a short run of dots. Higher = bigger gap. Bigger dot = more confidence. Orange dots were trusted less because the news was busy or a big release was close; shaded periods had news at 1.5× normal or more. Click a dot to see why.{quietFrom && quietTo ? ` Showing from ${hhmm(quietTo)}: no gaps were recorded between ${hhmm(quietFrom)} and ${hhmm(quietTo)}.` : ''}</p></div>
           <Chip>{shown.length.toLocaleString()} shown{shown.length >= 2500 ? ' (latest)' : ''}</Chip></div>
         {shown.length ? <OppTimeline rows={shown} startMs={startMs} endMs={endMs} selectedId={sel?.id ?? null} releases={isLast ? [] : releases} onSelect={(id) => set({ selectedOppId: id })} />
           : <div className="empty">No opportunities yet for {oppPair === 'All pairs' ? 'any pair' : oppPair}. They appear here the moment Arbex finds one.</div>}

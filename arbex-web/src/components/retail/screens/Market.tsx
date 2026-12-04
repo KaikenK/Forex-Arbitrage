@@ -7,7 +7,7 @@ import { decimals, type NewsItem, type PairSnap } from '@/lib/retail/api';
 import { NewsVsMovement, Sparkline } from '../charts';
 import { ArticleRowWide } from './shared';
 import { GapValue, PnlCard } from './Ledger';
-import { Chip, CCY_NAME, GLOSS, Icon, Term, ago, fmtPrice, fxClosed, hhmm, levelName, levelRank, levelTone, minutesText, whenText } from '../ui';
+import { Chip, CCY_NAME, GLOSS, Icon, Term, ago, fmtPrice, fxClosed, hhmm, levelName, levelRank, levelTone, minutesText, nextRelease, noFreshNews, releaseJustOut, releaseName, releaseRank, whenText } from '../ui';
 
 let hydrated = false;
 
@@ -28,6 +28,9 @@ export function pairSentence(p: PairSnap) {
   const [b, q] = p.pair.split('/');
   const who = b === 'USD' ? CCY_NAME[q] : CCY_NAME[b];
   const r = p.news.ratio;
+  const rel = releaseJustOut(p.news);
+  if (rel) return `A big ${rel.currency ?? ''} release came out ${Math.max(0, Math.round(rel.minutes ?? 0))} min ago. Prices usually jump within the first minute; Arbex trusts gaps less until 10 minutes after it.`;
+  if (noFreshNews(p.news)) return `No fresh headlines about the ${who} in the last hour, so there is no news-based expectation right now.`;
   if (r == null) return `Arbex is still learning what normal news looks like for the ${who} today (it needs about 20 scored headlines).`;
   if (p.news.level === 'very_busy') return `Very heavy ${who} and dollar news (${r.toFixed(1)}× normal). Large swings are possible, in either direction.`;
   if (p.news.level === 'busy') return `Busier news than usual (${r.toFixed(1)}× normal). Expect bigger price swings than usual, in either direction.`;
@@ -55,7 +58,7 @@ function PairCard({ p }: { p: PairSnap }) {
       <Sparkline values={spark} />
       <div className="row" style={{ marginTop: 12 }}>
         <span className="small" style={{ color: 'var(--text-2)', fontWeight: 500 }}>News activity</span><span className="grow" />
-        <Chip tone={levelTone(p.news.level)}>{p.news.ratio != null ? `${levelName(p.news.level)} · ${p.news.ratio.toFixed(1)}×` : 'Learning'}</Chip>
+        <Chip tone={releaseJustOut(p.news) ? 'release' : noFreshNews(p.news) ? undefined : levelTone(p.news.level)}>{releaseJustOut(p.news) ? 'Release just out' : noFreshNews(p.news) ? 'No fresh news' : p.news.ratio != null ? `${levelName(p.news.level)} · ${p.news.ratio.toFixed(1)}×`: 'Learning'}</Chip>
       </div>
       <div className="meter"><i className={lv >= 1 ? 'on1' : ''} /><i className={lv >= 2 ? 'on2' : ''} /><i className={lv >= 3 ? 'on3' : ''} /></div>
       <p>{pairSentence(p)}</p>
@@ -67,19 +70,40 @@ function ReleaseBanner() {
   const nr = useRetail((s) => s.snapshot?.next_release);
   const cal = useRetail((s) => s.calendar);
   const now = useNow(15_000);
-  const next = useMemo(() => {
-    const rel = (cal?.releases || []).filter((r) => r.impact?.toLowerCase().startsWith('high') && Date.parse(r.utc) > now).sort((a, b) => Date.parse(a.utc) - Date.parse(b.utc))[0];
-    return rel || null;
+  // releases at the same minute are one moment, named by its main number ("and 2 more")
+  const nx = useMemo(() => nextRelease((cal?.releases || []).filter((r) => r.impact?.toLowerCase().startsWith('high')), now), [cal, now]);
+  const next = nx?.r ?? null;
+  // up to 10 minutes after a big release: say it is out (the countdown used to fall back to the backend's
+  // "in under a minute" for a release that had already happened)
+  const justOut = useMemo(() => {
+    const past = (cal?.releases || []).filter((r) => r.impact?.toLowerCase().startsWith('high') && Date.parse(r.utc) <= now && now - Date.parse(r.utc) < 10 * 60_000);
+    if (!past.length) return null;
+    const t = Math.max(...past.map((r) => Date.parse(r.utc)));
+    const same = past.filter((r) => Date.parse(r.utc) === t).sort((a, b) => releaseRank(a) - releaseRank(b));
+    return { r: same[0], others: same.length - 1, atMs: t };
   }, [cal, now]);
-  const mins = next ? (Date.parse(next.utc) - now) / 60_000 : nr?.minutes ?? null;
-  const name = next ? `${next.currency} ${next.event}` : nr?.event;
+  if (justOut) {
+    const ago = Math.max(0, Math.floor((now - justOut.atMs) / 60_000));
+    return (
+      <div className="banner">
+        <Icon name="bolt" />
+        <div className="txt">
+          <b>{`Just released: ${releaseName(justOut)}, ${ago ? `${ago} min ago` : 'under a minute ago'}`}</b>
+          <p>Prices usually jump within the first minute and then hold. Arbex trusts price gaps less until {hhmm(justOut.atMs + 10 * 60_000)}, because one venue can lag the other.</p>
+        </div>
+        <Chip tone="release">{`${new Date(justOut.atMs).toISOString().slice(11, 16)} UTC${justOut.r.forecast ? ` · expected ${justOut.r.forecast}` : ''}`}</Chip>
+      </div>
+    );
+  }
+  const mins = next ? (Date.parse(next.utc) - now) / 60_000 : nr?.minutes != null && nr.minutes > 1 ? nr.minutes : null;
+  const name = nx ? releaseName(nx) : nr?.event;
   if (mins == null || !name) return null;
   const soon = mins <= 60;
   return (
     <div className="banner" style={soon ? undefined : { background: 'var(--bg-subtle)' }}>
       <Icon name="bolt" />
       <div className="txt">
-        <b>{soon ? `${name} is released in ${minutesText(mins)}` : `Next high-impact release: ${name} in ${minutesText(mins)}`}</b>
+        <b>{soon ? `${name} ${nx?.others ? 'are' : 'is'} released in ${minutesText(mins)}` : `Next high-impact release: ${name} in ${minutesText(mins)}`}</b>
         <p>{soon ? <>Prices usually jump within the first minute after a big <Term word="release" def={GLOSS.release} />. Price gaps may close faster than usual, so Arbex lowers its confidence from 15 minutes before to 10 minutes after.</>
           : 'Nothing scheduled in the next hour. Arbex becomes more careful from 15 minutes before a big release.'}</p>
       </div>
@@ -107,8 +131,17 @@ function NewsMovementCard() {
     return out;
   }, [bars, endMs]);
   const cal = useRetail((s) => s.calendar);
-  const ann = (cal?.releases || []).filter((r) => Math.abs(Date.parse(r.utc) - now) < 7_200_000 && r.impact?.toLowerCase().startsWith('high'))
-    .map((r) => ({ atMs: Date.parse(r.utc), label: `${hhmm(Date.parse(r.utc))} ${r.currency} ${r.event}`, tone: 'release' }));
+  // one label per minute: a US jobs report is three releases at once, and their labels overlapped
+  const ann = useMemo(() => {
+    const byTime = new Map<number, { r: { currency: string; event: string; impact: string }; n: number }>();
+    for (const r of cal?.releases || []) {
+      const at = Date.parse(r.utc);
+      if (!(Math.abs(at - now) < 7_200_000 && r.impact?.toLowerCase().startsWith('high'))) continue;
+      const g = byTime.get(at);
+      if (!g) byTime.set(at, { r, n: 1 }); else { g.n++; if (releaseRank(r) < releaseRank(g.r)) g.r = r; }
+    }
+    return [...byTime.entries()].map(([atMs, { r, n }]) => ({ atMs, label: `${hhmm(atMs)} ${r.currency} ${r.event}${n > 1 ? ` +${n - 1}` : ''}`, tone: 'release' }));
+  }, [cal, now]);
   return (
     <div className="card">
       <div className="card-head"><div><h3>News activity and price movement · last 2 hours</h3>

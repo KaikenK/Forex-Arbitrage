@@ -50,6 +50,12 @@ export function verdict(s: LedgerSummary, st: LedgerSettings) {
     + `${s.skipped.toLocaleString()} were smaller than the fee and skipped.`;
 }
 
+/** How much of the net came from gaps around a big release (one venue often lags the other in the jump). */
+export function releaseShare(s: LedgerSummary) {
+  if (!s.releaseTrades || s.net <= 0) return null;
+  return `${usd(s.releaseNet)} of this (${Math.round(s.releaseNet / s.net * 100)}%) comes from ${s.releaseTrades.toLocaleString()} gap${s.releaseTrades === 1 ? '' : 's'} found from 15 minutes before to 10 minutes after a big release. In the jump one venue often lags the other, so those gaps were trusted less and are the least likely to be real.`;
+}
+
 /** Market screen: money made from the gaps detected. */
 export function PnlCard() {
   const { summary: s, settings: st, when } = useLedger();
@@ -66,6 +72,7 @@ export function PnlCard() {
         <div style={{ background: 'var(--bg-subtle)', borderRadius: 12, padding: 12 }}><div className="small" style={{ color: 'var(--text-2)', fontWeight: 500 }}>Trading fees (assumed)</div><div className="num" style={{ fontSize: 20, fontWeight: 700, color: 'var(--down)' }}>{usd(-s.costs)}</div></div>
       </div>
       <p className="small muted" style={{ margin: '0 0 12px' }}>Assumed fee: {feeText(st)}. {HYPO_NOTE}</p>
+      {releaseShare(s) && <p className="small" style={{ margin: '0 0 12px', color: 'var(--release)' }}>{releaseShare(s)}</p>}
       <Link className="btn full" href="/opportunities#pnl">See every gap →</Link>
     </div>
   );
@@ -119,6 +126,7 @@ export function PnlSection({ pair }: { pair?: string }) {
         <div className="card stat"><div className="lbl">Net made</div><div className="val num" style={{ color: `var(--${s.net >= 0 ? 'up' : 'down'})` }}>{usd(s.net)}</div><div className="cap">only gaps worth more than their fees are taken</div></div>
       </div>
       <p style={{ margin: '0 0 12px' }}><b>{verdict(s, st)}</b></p>
+      {releaseShare(s) && <p className="small" style={{ margin: '-4px 0 12px', color: 'var(--release)' }}>{releaseShare(s)}</p>}
       <div className="grid split-420" style={{ alignItems: 'start' }}>
         <div><CumulativePnl series={s.series} startMs={s.series[0]?.t ?? now} endMs={endMs || now} />
           <div className="legend"><span><i className="line" style={{ background: 'var(--up)' }} />Value of the gaps, running total</span><span><i className="line" style={{ background: 'var(--down)' }} />Fees (below zero)</span><span><i className="line" style={{ background: 'var(--accent)' }} />Net made</span></div></div>

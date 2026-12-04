@@ -8,7 +8,7 @@ import { useRetail } from '@/lib/retail/store';
 import type { LedgerEpisode } from '@/lib/retail/api';
 import { summarise, usd, type LedgerSettings } from '@/lib/retail/ledger';
 import { CrossReadout, niceTicks, timeTicks, useHoverX } from '../charts';
-import { Chip, hhmm } from '../ui';
+import { Chip, hhmm, releaseRank } from '../ui';
 
 type Q = [number, number, number];
 interface Gap { id: string; ts_ms: number; buy_venue: string; sell_venue: string; buy_price: number; sell_price: number; gap_pips: number; full_diff_pips: number | null; usual_gap_pips: number | null; confidence: number; risk_penalty: number }
@@ -26,6 +26,12 @@ const venueName = (v: string) => (v === 'truefx' ? 'TrueFX' : v.charAt(0).toUppe
 const venueColour = (v: string) => (v === 'kraken' ? 'var(--kraken)' : v === 'truefx' ? 'var(--truefx)' : 'var(--accent)');
 const utc = (ms: number) => new Date(ms).toISOString().slice(11, 19);
 const midAt = (q: Q[], t: number) => { let m: number | null = null; for (const p of q) { if (p[0] <= t) m = (p[1] + p[2]) / 2; else break; } return m; };
+// releases at the same minute (a US jobs report is three numbers) share one line and one label
+const releaseLines = (rs: Release[]) => {
+  const byTime = new Map<number, { r: Release; n: number }>();
+  for (const r of rs) { const g = byTime.get(r.utc_ms); if (!g) byTime.set(r.utc_ms, { r, n: 1 }); else { g.n++; if (releaseRank(r) < releaseRank(g.r)) g.r = r; } }
+  return [...byTime.values()].map(({ r, n }) => ({ utc_ms: r.utc_ms, label: `${r.currency} ${r.event}${n > 1 ? ` +${n - 1}` : ''}` }));
+};
 
 const ReplayChart = memo(function ReplayChart({ c, t }: { c: Case; t: number }) {
   const W = 1060, H = 320, top = 18, bot = 250, strip = 290, L = 64, R = W - 8;
@@ -44,8 +50,8 @@ const ReplayChart = memo(function ReplayChart({ c, t }: { c: Case; t: number }) 
       {niceTicks(y0, y1, 5).filter((v) => v >= y0 && v <= y1).map((v) => <g key={v}><line x1={L} x2={R} y1={y(v)} y2={y(v)} stroke="var(--grid)" /><text x={L - 6} y={y(v) + 4} fontSize={11} fill="var(--text-3)" textAnchor="end">{v.toFixed(dp)}</text></g>)}
       {timeTicks(c.start_ms, c.end_ms).map((ms) => <text key={ms} x={x(ms)} y={H - 4} fontSize={11} fill="var(--text-3)" textAnchor="middle">{hhmm(ms)}</text>)}
       <rect x={x(t)} y={top} width={Math.max(0, R - x(t))} height={strip + 10 - top} fill="var(--bg-subtle)" opacity={0.55} />
-      {c.releases.map((r, i) => <g key={`r${i}`}><line x1={x(r.utc_ms)} x2={x(r.utc_ms)} y1={top} y2={strip + 10} stroke="var(--release)" strokeWidth={2} strokeDasharray="5 4" />
-        <text x={x(r.utc_ms) + 6} y={top + 12} fontSize={11} fontFamily="Inter" fontWeight={600} fill="var(--release)">{`${r.currency} ${r.event}`}</text></g>)}
+      {releaseLines(c.releases).map((r, i) => <g key={`r${i}`}><line x1={x(r.utc_ms)} x2={x(r.utc_ms)} y1={top} y2={strip + 10} stroke="var(--release)" strokeWidth={2} strokeDasharray="5 4" />
+        <text x={x(r.utc_ms) > R - 260 ? x(r.utc_ms) - 6 : x(r.utc_ms) + 6} y={top + 12 + (i % 2) * 14} textAnchor={x(r.utc_ms) > R - 260 ? 'end' : 'start'} fontSize={11} fontFamily="Inter" fontWeight={600} fill="var(--release)">{r.label}</text></g>)}
       {c.headlines.map((h, i) => { const at = h.published_ms ?? h.received_ms; if (!at || at > t) return null; return <g key={`h${i}`}>
         <line x1={x(at)} x2={x(at)} y1={top} y2={bot} stroke="var(--busy)" strokeWidth={1.5} opacity={0.7} />
         <circle cx={x(at)} cy={top + 4} r={5} fill="var(--bg-surface)" stroke="var(--busy)" strokeWidth={2.5}><title>{`${hhmm(at)} ${h.headline}`}</title></circle></g>; })}

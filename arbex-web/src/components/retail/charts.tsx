@@ -23,6 +23,19 @@ export function useHoverX(viewW: number) {
   return [hx, { onPointerMove: move, onPointerDown: move, onPointerLeave: () => setHx(null), style: { cursor: 'crosshair', touchAction: 'pan-y' as const } }] as const;
 }
 
+/** Splits a time-ordered series wherever two neighbours are more than `gapMs` apart, so a line is never
+ *  drawn straight across a stretch with no prices (Arbex not running, a feed down). */
+export function runs<T>(items: T[], timeOf: (item: T) => number, gapMs: number): T[][] {
+  const out: T[][] = [];
+  for (const it of items) {
+    const cur = out[out.length - 1];
+    if (cur && timeOf(it) - timeOf(cur[cur.length - 1]) <= gapMs) cur.push(it); else out.push([it]);
+  }
+  return out;
+}
+/** In one-minute bars, a hole longer than this breaks the line. */
+export const PRICE_GAP_MS = 5 * 60_000;
+
 /** Index of the value in a sorted array closest to x. */
 export function nearestIndex(xs: number[], x: number): number {
   let lo = 0, hi = xs.length - 1;
@@ -124,7 +137,9 @@ export const NewsVsMovement = memo(function NewsVsMovement({ counts, moves, endM
   const startMs = endMs - n * 300_000;
   const xAt = (ms: number) => (ms - startMs) / (n * 300_000) * W;
   const avg = counts.reduce((a, b) => a + b, 0) / Math.max(1, counts.length);
-  const linePts = moves.map((m, i) => (m == null ? null : `${i * step + step / 2},${yM(m)}`)).filter(Boolean).join(' ');
+  // one line per run of 5-minute slices that have a move: a slice with no prices breaks the line
+  const lineRuns = runs(moves.map((m, i) => [i, m] as const).filter((p): p is readonly [number, number] => p[1] != null), (p) => p[0], 1)
+    .map((seg) => seg.map(([i, m]) => `${i * step + step / 2},${yM(m)}`).join(' '));
   return (
     <div style={{ position: 'relative' }}>
       <svg {...svgProps(W, H + 20)}>
@@ -134,7 +149,7 @@ export const NewsVsMovement = memo(function NewsVsMovement({ counts, moves, endM
           return <rect key={i} x={i * step + (step - bw) / 2} y={yC(c)} width={bw} height={H - 10 - yC(c)} rx={3} fill={toneVar(tone)} fillOpacity={tone === 'calm' ? 0.45 : 0.82}><title>{`${hhmm(startMs + i * 300_000)} · ${c} headlines`}</title></rect>;
         })}
         {annotations.map((a, i) => { const x = xAt(a.atMs); return x >= 0 && x <= W ? <line key={i} x1={x} x2={x} y1={top - 8} y2={H - 10} stroke={toneVar(a.tone)} strokeWidth={2} strokeDasharray="5 4" /> : null; })}
-        {linePts && <polyline points={linePts} fill="none" stroke="var(--accent)" strokeWidth={2.5} strokeLinejoin="round" />}
+        {lineRuns.map((pts, k) => <polyline key={`m${k}`} points={pts} fill="none" stroke="var(--accent)" strokeWidth={2.5} strokeLinejoin="round" />)}
         {moves.map((m, i) => m == null ? null : <circle key={i} cx={i * step + step / 2} cy={yM(m)} r={3.2} fill="var(--accent)"><title>{`Price moved ${m.toFixed(1)} bps`}</title></circle>)}
         {counts.map((_, i) => (i % 6 === 0 ? <text key={i} x={i * step + step / 2} y={H + 14} fontSize={11} fill="var(--text-3)" textAnchor="middle">{hhmm(startMs + i * 300_000)}</text> : null))}
       </svg>
@@ -151,7 +166,16 @@ export const OppTimeline = memo(function OppTimeline({ rows, startMs, endMs, sel
   releases: { atMs: number; label: string }[]; onSelect: (id: string) => void;
 }) {
   const W = 1060, H = 300, top = 16, bot = 270, L = 44;
-  const maxG = Math.max(1, ...rows.map((r) => r.gap_pips)) * 1.1;
+  // the scale fits the usual gaps: a release's few 20-pip gaps used to flatten every 0.2-pip gap onto the
+  // floor. Gaps above the cap are drawn on the top edge and counted in a note.
+  const gs = rows.map((r) => r.gap_pips).sort((a, b) => a - b);
+  const largest = gs.length ? gs[gs.length - 1] : 1;
+  const cap = Math.max(1, (gs.length ? gs[Math.min(gs.length - 1, Math.floor(gs.length * 0.98))] : 1) * 1.4);
+  const maxG = largest <= cap * 1.15 ? Math.max(1, largest) * 1.1 : cap;
+  const above = rows.filter((r) => r.gap_pips > maxG);
+  // hundreds of dots merged into one band: smaller and lighter when there are many
+  const dotK = rows.length > 1200 ? 0.5 : rows.length > 500 ? 0.65 : rows.length > 200 ? 0.8 : 1;
+  const dotR = (r: OppRow) => (2.2 + clamp(r.confidence, 0, 1) * 5) * dotK;
   const span = Math.max(60_000, endMs - startMs);
   const xT = (ms: number) => L + (ms - startMs) / span * (W - L - 6), yG = (g: number) => bot - (bot - top) * g / maxG;
   // busy-news periods: 5-minute buckets where the risk channel saw 1.5x normal or more
@@ -170,13 +194,17 @@ export const OppTimeline = memo(function OppTimeline({ rows, startMs, endMs, sel
         <g key={i}><line x1={xT(r.atMs)} x2={xT(r.atMs)} y1={top} y2={bot} stroke="var(--release)" strokeWidth={2} strokeDasharray="5 4" />
           <text x={xT(r.atMs) + 6} y={top + 12} fontSize={11} fontFamily="Inter" fontWeight={600} fill="var(--release)">{r.label}</text></g>
       ))}
-      {rows.map((r) => (
-        <circle key={r.id} data-id={r.id} cx={xT(r.ts_ms)} cy={yG(r.gap_pips)} r={2.2 + clamp(r.confidence, 0, 1) * 5}
-          fill={pen(r) ? 'var(--busy)' : 'var(--accent)'} fillOpacity={0.72} style={{ cursor: 'pointer' }}>
-          <title>{`${hhmm(r.ts_ms, true)} · ${r.pair} · gap ${r.gap_pips.toFixed(1)} pips · confidence ${Math.round(r.confidence * 100)}%${pen(r) ? ' · trusted less: news busy' : ''}`}</title>
-        </circle>
-      ))}
-      {rows.filter((r) => r.id === selectedId).map((r) => <circle key="sel" cx={xT(r.ts_ms)} cy={yG(r.gap_pips)} r={2.2 + clamp(r.confidence, 0, 1) * 5 + 4} fill="none" stroke="var(--text)" strokeWidth={2} pointerEvents="none" />)}
+      {rows.map((r) => {
+        const tip = `${hhmm(r.ts_ms, true)} · ${r.pair} · gap ${r.gap_pips.toFixed(1)} pips · confidence ${Math.round(r.confidence * 100)}%${pen(r) ? ' · trusted less: news busy' : ''}`;
+        const fill = pen(r) ? 'var(--busy)' : 'var(--accent)';
+        if (r.gap_pips > maxG) {          // above the scale: a marker on the top edge
+          const x = xT(r.ts_ms);
+          return <path key={r.id} data-id={r.id} d={`M${x - 5},${top + 9} L${x + 5},${top + 9} L${x},${top} Z`} fill={fill} style={{ cursor: 'pointer' }}><title>{tip}</title></path>;
+        }
+        return <circle key={r.id} data-id={r.id} cx={xT(r.ts_ms)} cy={yG(r.gap_pips)} r={dotR(r)} fill={fill} fillOpacity={dotK < 1 ? 0.6 : 0.72} style={{ cursor: 'pointer' }}><title>{tip}</title></circle>;
+      })}
+      {rows.filter((r) => r.id === selectedId).map((r) => <circle key="sel" cx={xT(r.ts_ms)} cy={r.gap_pips > maxG ? top + 5 : yG(r.gap_pips)} r={dotR(r) + 4} fill="none" stroke="var(--text)" strokeWidth={2} pointerEvents="none" />)}
+      {above.length > 0 && <text x={W - 6} y={top + 12} fontSize={11} fontFamily="Inter" fill="var(--text-2)" textAnchor="end">{`▲ ${above.length} gap${above.length === 1 ? '' : 's'} above ${maxG.toFixed(1)} pips (largest ${largest.toFixed(1)})`}</text>}
       {ticks.map((t, i) => <text key={i} x={xT(t)} y={bot + 18} fontSize={11} fill="var(--text-3)" textAnchor="middle">{hhmm(t)}</text>)}
       <text transform={`translate(10 ${(top + bot) / 2}) rotate(-90)`} fontSize={11} fill="var(--text-3)" textAnchor="middle" fontFamily="Inter">Gap (pips)</text>
     </svg>
@@ -288,7 +316,7 @@ export const MomentChart = memo(function MomentChart({ bars, markMs, markLabel, 
         <text x={x(firstMs) + 6} y={14} fontSize={11} fontFamily="Inter" fontWeight={600} fill={toneVar(firstTone)}>{firstLabel}</text></>}
       <line x1={x(markMs)} x2={x(markMs)} y1={0} y2={h} stroke="var(--accent)" strokeWidth={2} />
       <text x={x(markMs) > w - 110 ? x(markMs) - 6 : x(markMs) + 6} y={30} textAnchor={x(markMs) > w - 110 ? 'end' : 'start'} fontSize={11} fontFamily="Inter" fontWeight={600} fill="var(--accent)">{markLabel}</text>
-      <polyline points={pts.map((b) => `${x(b[0] + 30_000).toFixed(1)},${y(b[4]).toFixed(1)}`).join(' ')} fill="none" stroke="var(--text)" strokeWidth={2.2} strokeLinejoin="round" />
+      {runs(pts, (b) => b[0], 3 * 60_000).map((seg, k) => <polyline key={`p${k}`} points={seg.map((b) => `${x(b[0] + 30_000).toFixed(1)},${y(b[4]).toFixed(1)}`).join(' ')} fill="none" stroke="var(--text)" strokeWidth={2.2} strokeLinejoin="round" />)}
       <text x={L} y={h + 16} fontSize={11} fill="var(--text-3)">{hhmm(s0)}</text>
       <text x={w} y={h + 16} fontSize={11} fill="var(--text-3)" textAnchor="end">{hhmm(s1)}</text>
       {i >= 0 && <CrossReadout x={xs[i]} y={y(pts[i][4])} top={0} bot={h} left={L} right={w} W={w} lines={[
@@ -317,8 +345,16 @@ export const PairChart = memo(function PairChart({ bars, headlines, releases, by
   const x = (t: number) => L + (t - s0) / (s1 - s0) * (W - L), y = (v: number) => H - 12 - (v - lo) / span * (H - 30);
   const venueColour = (v: string) => (v === 'kraken' ? 'var(--kraken)' : v === 'truefx' ? 'var(--truefx)' : 'var(--accent)');
   const pipSize = (pair || '').includes('JPY') ? 0.01 : 0.0001;
-  const closeOf = (b: typeof bars, t: number) => { let c: number | null = null; for (const r of b) { if (r[0] <= t) c = r[4]; else break; } return c; };
-  const closeAt = (t: number) => { let c = bars[0][4]; for (const b of bars) { if (b[0] <= t) c = b[4]; else break; } return c; };
+  // the price in force at t: the last close at or before t, but never one from before a hole in the prices
+  const closeOf = (b: typeof bars, t: number) => {
+    let c: number | null = null, at = -Infinity;
+    for (const r of b) { if (r[0] <= t) { c = r[4]; at = r[0]; } else break; }
+    return t - at <= PRICE_GAP_MS ? c : null;
+  };
+  const closeAt = (t: number) => closeOf(bars, t);
+  // stretches where no drawn venue has a price (Arbex not running): shaded and labelled, never bridged
+  const minutes = [...new Set(all.map((b) => b[0]))].sort((a, b) => a - b);
+  const holes = minutes.slice(1).map((t, k) => [minutes[k] + 60_000, t] as const).filter(([a, b]) => b - a > 2 * PRICE_GAP_MS);
   const nb = 48, bucket = (s1 - s0) / nb, counts = new Array(nb).fill(0), bw = (W - L) / nb;
   for (const hl of headlines) { const i = Math.floor((hl.atMs - s0) / bucket); if (i >= 0 && i < nb) counts[i]++; }
   const maxC = Math.max(3, ...counts), avg = counts.reduce((a, b) => a + b, 0) / nb;
@@ -345,8 +381,10 @@ export const PairChart = memo(function PairChart({ bars, headlines, releases, by
       {yTicks.map((v) => <g key={v}><line x1={L} x2={W} y1={y(v)} y2={y(v)} stroke="var(--grid)" /><text x={L - 6} y={y(v) + 4} fontSize={11} fill="var(--text-3)" textAnchor="end">{v.toFixed(dp)}</text></g>)}
       {labelled.map((r, k) => <g key={`r${k}`} opacity={r.high === false ? 0.55 : 1}><line x1={r.rx} x2={r.rx} y1={0} y2={H + VB + 10} stroke="var(--release)" strokeWidth={r.high === false ? 1.5 : 2} strokeDasharray="5 4"><title>{`${hhmm(r.atMs)} ${r.label}`}</title></line>
         {r.row >= 0 && <text x={r.left ? r.rx - 6 : r.rx + 6} y={14 + r.row * 14} textAnchor={r.left ? 'end' : 'start'} fontSize={11} fontFamily="Inter" fontWeight={600} fill="var(--release)">{r.label}</text>}</g>)}
-      {lines.map(([v, b]) => <polyline key={v} points={b.map((r) => `${x(r[0] + 30_000).toFixed(1)},${y(r[4]).toFixed(1)}`).join(' ')} fill="none" stroke={venueColour(v)} strokeWidth={2.2} strokeLinejoin="round" opacity={lines.length > 1 ? 0.9 : 1} />)}
-      {headlines.filter((hl) => hl.atMs >= s0 && hl.atMs <= s1).slice(0, 60).map((hl, k) => <circle key={`h${k}`} cx={x(hl.atMs)} cy={y(closeAt(hl.atMs))} r={5.5} fill="var(--bg-surface)" stroke={toneVar(hl.tone)} strokeWidth={2.5}><title>{hl.title}</title></circle>)}
+      {holes.map(([a, b], k) => <g key={`g${k}`}><rect x={x(a)} y={0} width={Math.max(0, x(b) - x(a))} height={H} fill="var(--bg-subtle)" opacity={0.7} />
+        {x(b) - x(a) > 96 && <text x={(x(a) + x(b)) / 2} y={H / 2} textAnchor="middle" fontSize={11} fontFamily="Inter" fill="var(--text-3)">No prices recorded</text>}</g>)}
+      {lines.flatMap(([v, b]) => runs(b, (r) => r[0], PRICE_GAP_MS).map((seg, k) => <polyline key={`${v}${k}`} points={seg.map((r) => `${x(r[0] + 30_000).toFixed(1)},${y(r[4]).toFixed(1)}`).join(' ')} fill="none" stroke={venueColour(v)} strokeWidth={2.2} strokeLinejoin="round" opacity={lines.length > 1 ? 0.9 : 1} />))}
+      {headlines.filter((hl) => hl.atMs >= s0 && hl.atMs <= s1).slice(0, 60).map((hl, k) => { const c = closeAt(hl.atMs); return c == null ? null : <circle key={`h${k}`} cx={x(hl.atMs)} cy={y(c)} r={5.5} fill="var(--bg-surface)" stroke={toneVar(hl.tone)} strokeWidth={2.5}><title>{hl.title}</title></circle>; })}
       {/* headlines per slice: blue = usual, gold = above today's average (2 or more), orange = at least twice it */}
       {counts.map((c, k) => { const hh = VB * c / maxC, t = c >= avg * 2 && c >= 2 ? 'vbusy' : c > avg && c >= 2 ? 'busy' : 'calm'; return <rect key={`v${k}`} x={L + k * bw + 2} y={H + 10 + VB - hh} width={bw - 4} height={hh} rx={2} fill={toneVar(t)} fillOpacity={t === 'calm' ? 0.5 : 0.8}><title>{`${hhmm(s0 + k * bucket)}–${hhmm(s0 + (k + 1) * bucket)}: ${c} headline${c === 1 ? '' : 's'}`}</title></rect>; })}
       {timeTicks(s0, s1).map((t) => <text key={t} x={x(t)} y={H + VB + 28} fontSize={11} fill="var(--text-3)" textAnchor="middle">{hhmm(t)}</text>)}
