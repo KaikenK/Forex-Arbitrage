@@ -165,7 +165,7 @@ export const OppTimeline = memo(function OppTimeline({ rows, startMs, endMs, sel
   rows: OppRow[]; startMs: number; endMs: number; selectedId: string | null;
   releases: { atMs: number; label: string }[]; onSelect: (id: string) => void;
 }) {
-  const W = 1060, H = 300, top = 16, bot = 270, L = 44;
+  const W = 1060, H = 300, top = 26, bot = 270, L = 44;   // room above the plot for the "gaps above" note
   // the scale fits the usual gaps: a release's few 20-pip gaps used to flatten every 0.2-pip gap onto the
   // floor. Gaps above the cap are drawn on the top edge and counted in a note.
   const gs = rows.map((r) => r.gap_pips).sort((a, b) => a - b);
@@ -192,19 +192,22 @@ export const OppTimeline = memo(function OppTimeline({ rows, startMs, endMs, sel
       {yTicks.map((g, i) => <g key={i}><line x1={L} x2={W} y1={yG(g)} y2={yG(g)} stroke="var(--grid)" /><text x={L - 8} y={yG(g) + 4} fontSize={11} fill="var(--text-3)" textAnchor="end">{g.toFixed(g < 2 ? 1 : 0)}</text></g>)}
       {releases.filter((r) => r.atMs >= startMs && r.atMs <= endMs).map((r, i) => (
         <g key={i}><line x1={xT(r.atMs)} x2={xT(r.atMs)} y1={top} y2={bot} stroke="var(--release)" strokeWidth={2} strokeDasharray="5 4" />
-          <text x={xT(r.atMs) + 6} y={top + 12} fontSize={11} fontFamily="Inter" fontWeight={600} fill="var(--release)">{r.label}</text></g>
+          <text x={xT(r.atMs) + 6} y={top + 24} fontSize={11} fontFamily="Inter" fontWeight={600} fill="var(--release)">{r.label}</text></g>
       ))}
       {rows.map((r) => {
-        const tip = `${hhmm(r.ts_ms, true)} · ${r.pair} · gap ${r.gap_pips.toFixed(1)} pips · confidence ${Math.round(r.confidence * 100)}%${pen(r) ? ' · trusted less: news busy' : ''}`;
+        const lag = r.lag;               // looks like one venue lagging the other: drawn hollow (not counted in the money)
+        const tip = `${hhmm(r.ts_ms, true)} · ${r.pair} · gap ${r.gap_pips.toFixed(1)} pips · confidence ${Math.round(r.confidence * 100)}%${pen(r) ? ' · trusted less: news busy or a release close' : ''}${lag ? ` · likely a lagging venue: ${lag}` : ''}`;
         const fill = pen(r) ? 'var(--busy)' : 'var(--accent)';
         if (r.gap_pips > maxG) {          // above the scale: a marker on the top edge
           const x = xT(r.ts_ms);
-          return <path key={r.id} data-id={r.id} d={`M${x - 5},${top + 9} L${x + 5},${top + 9} L${x},${top} Z`} fill={fill} style={{ cursor: 'pointer' }}><title>{tip}</title></path>;
+          return <path key={r.id} data-id={r.id} d={`M${x - 5},${top + 9} L${x + 5},${top + 9} L${x},${top} Z`} fill={lag ? 'var(--bg-surface)' : fill} stroke={fill} strokeWidth={lag ? 1.5 : 0} style={{ cursor: 'pointer' }}><title>{tip}</title></path>;
         }
-        return <circle key={r.id} data-id={r.id} cx={xT(r.ts_ms)} cy={yG(r.gap_pips)} r={dotR(r)} fill={fill} fillOpacity={dotK < 1 ? 0.6 : 0.72} style={{ cursor: 'pointer' }}><title>{tip}</title></circle>;
+        return lag
+          ? <circle key={r.id} data-id={r.id} cx={xT(r.ts_ms)} cy={yG(r.gap_pips)} r={dotR(r)} fill="transparent" stroke={fill} strokeWidth={2} style={{ cursor: 'pointer' }}><title>{tip}</title></circle>
+          : <circle key={r.id} data-id={r.id} cx={xT(r.ts_ms)} cy={yG(r.gap_pips)} r={dotR(r)} fill={fill} fillOpacity={dotK < 1 ? 0.6 : 0.72} style={{ cursor: 'pointer' }}><title>{tip}</title></circle>;
       })}
       {rows.filter((r) => r.id === selectedId).map((r) => <circle key="sel" cx={xT(r.ts_ms)} cy={r.gap_pips > maxG ? top + 5 : yG(r.gap_pips)} r={dotR(r) + 4} fill="none" stroke="var(--text)" strokeWidth={2} pointerEvents="none" />)}
-      {above.length > 0 && <text x={W - 6} y={top + 12} fontSize={11} fontFamily="Inter" fill="var(--text-2)" textAnchor="end">{`▲ ${above.length} gap${above.length === 1 ? '' : 's'} above ${maxG.toFixed(1)} pips (largest ${largest.toFixed(1)})`}</text>}
+      {above.length > 0 && <text x={W - 6} y={12} fontSize={11} fontFamily="Inter" fill="var(--text-2)" textAnchor="end">{`▲ ${above.length} gap${above.length === 1 ? '' : 's'} above ${maxG.toFixed(1)} pips (largest ${largest.toFixed(1)})`}</text>}
       {ticks.map((t, i) => <text key={i} x={xT(t)} y={bot + 18} fontSize={11} fill="var(--text-3)" textAnchor="middle">{hhmm(t)}</text>)}
       <text transform={`translate(10 ${(top + bot) / 2}) rotate(-90)`} fontSize={11} fill="var(--text-3)" textAnchor="middle" fontFamily="Inter">Gap (pips)</text>
     </svg>

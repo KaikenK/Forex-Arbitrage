@@ -111,16 +111,35 @@ export function OpportunitiesScreen() {
   }, [gapsShown]);
 
   const endMs = isLast ? (base.length ? base[base.length - 1].ts_ms : now) : now;
-  const windowStart = endMs - 8 * 3_600_000;
-  // after more than an hour with no gaps at all (Arbex off, or a dead market), start at the current run of
-  // gaps: a day axis with hours of nothing squeezed the session into the right edge
-  const { shown, quietFrom, quietTo } = useMemo(() => {
-    const inWindow = rows.filter((r) => r.ts_ms >= windowStart).slice(-2500);
+  // ONE DOT PER GAP (the gaps the stat cards count), at the moment Arbex first found it: a dot per detection
+  // drew a gap seen on 10 price checks as 10 dots, 2,500 of them on 4 Dec, and the chart was unreadable.
+  const gapDots = useMemo(() => gapsShown.map((e) => ({
+    id: e.id, ts_ms: e.start_ms, pair: e.pair, buy_venue: e.buy_venue, sell_venue: e.sell_venue, buy_price: e.buy_price,
+    sell_price: e.sell_price, gap_pips: e.gap_pips, confidence: e.confidence ?? 0, raw_confidence: e.confidence ?? 0,
+    risk_penalty: e.risk_penalty, stale_caution: 0, older_leg_age_ms: null, applied: true, risk_ratio: e.risk_ratio,
+    expected_move_bps: null, release_proximity: null, risk_reason: null, shadow_penalty: 0, lag: e.lag ?? null,
+  }) as OppRow).sort((a, b) => a.ts_ms - b.ts_ms), [gapsShown]);
+  // after more than an hour with no gaps at all (Arbex off, or a dead market), start at the later run of
+  // gaps, but only when fewer gaps came before the quiet hour than after it: a day axis with hours of
+  // nothing squeezed a morning session into the right edge, yet cutting at the LAST quiet hour hid 1,414
+  // evening gaps behind a 22-gap restart on 4 Dec. The longest quiet hour left in the chart is named.
+  const { shown, quietFrom, quietTo, cutAt } = useMemo(() => {
+    const dots = gapDots;
+    const n = dots.length;
     let cut = -1;
-    for (let k = 1; k < inWindow.length; k++) if (inWindow[k].ts_ms - inWindow[k - 1].ts_ms > 60 * 60_000) cut = k;
-    return cut < 0 ? { shown: inWindow, quietFrom: null, quietTo: null }
-      : { shown: inWindow.slice(cut), quietFrom: inWindow[cut - 1].ts_ms, quietTo: inWindow[cut].ts_ms };
-  }, [rows, windowStart]);
+    for (let k = 1; k < n; k++) if (dots[k].ts_ms - dots[k - 1].ts_ms > 60 * 60_000 && k < n - k) cut = k;
+    const kept = cut < 0 ? dots : dots.slice(cut);
+    let hole = -1;
+    for (let k = 1; k < kept.length; k++) {
+      const len = kept[k].ts_ms - kept[k - 1].ts_ms;
+      if (len > 60 * 60_000 && (hole < 0 || len > kept[hole].ts_ms - kept[hole - 1].ts_ms)) hole = k;
+    }
+    return {
+      shown: kept,
+      cutAt: cut < 0 ? null : { from: dots[cut - 1].ts_ms, to: dots[cut].ts_ms },
+      quietFrom: hole < 0 ? null : kept[hole - 1].ts_ms, quietTo: hole < 0 ? null : kept[hole].ts_ms,
+    };
+  }, [gapDots]);
   // the axis starts at the first dot drawn, so a capped list never leaves an empty left half
   const startMs = shown.length ? shown[0].ts_ms : now - 3_600_000;
   const dayStart = now ? Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), new Date(now).getUTCDate()) : 0;
@@ -185,8 +204,8 @@ export function OpportunitiesScreen() {
       </div>
       <div className="card">
         <div className="card-head"><div><h3>{isLast ? `Every opportunity on ${lastDay}, with the news around it` : 'Every opportunity today, with the news around it'}</h3>
-          <p className="lead">Each dot is one detection: a gap seen on several price updates is a short run of dots. Higher = bigger gap. Bigger dot = more confidence. Orange dots were trusted less because the news was busy or a big release was close; shaded periods had news at 1.5× normal or more. Click a dot to see why.{quietFrom && quietTo ? ` Showing from ${hhmm(quietTo)}: no gaps were recorded between ${hhmm(quietFrom)} and ${hhmm(quietTo)}.` : ''}</p></div>
-          <Chip>{shown.length.toLocaleString()} shown{shown.length >= 2500 ? ' (latest)' : ''}</Chip></div>
+          <p className="lead">Each dot is one gap, placed when Arbex first found it. Higher = bigger gap. Bigger dot = more confidence. Orange dots were trusted less because the news was busy or a big release was close; hollow dots look like one venue lagging the other and are not counted in the money. Shaded periods had news at 1.5× normal or more. Click a dot to see why.{cutAt ? ` Showing from ${hhmm(cutAt.to)}: no gaps were recorded between ${hhmm(cutAt.from)} and ${hhmm(cutAt.to)}.` : ''}{quietFrom && quietTo ? ` No gaps were recorded between ${hhmm(quietFrom)} and ${hhmm(quietTo)} (Arbex was off or the market was quiet).` : ''}</p></div>
+          <Chip>{`${shown.length.toLocaleString()} gap${shown.length === 1 ? '' : 's'}`}</Chip></div>
         {shown.length ? <OppTimeline rows={shown} startMs={startMs} endMs={endMs} selectedId={sel?.id ?? null} releases={isLast ? [] : releases} onSelect={(id) => set({ selectedOppId: id })} />
           : <div className="empty">No opportunities yet for {oppPair === 'All pairs' ? 'any pair' : oppPair}. They appear here the moment Arbex finds one.</div>}
         <div className="legend"><span><i className="round" style={{ background: 'var(--accent)', opacity: 0.8 }} />Opportunity (bigger = more confident)</span><span><i className="round" style={{ background: 'var(--busy)', opacity: 0.8 }} />Trusted less: news risk</span><span><i style={{ background: 'var(--busy-soft)' }} />Busy news</span><span><i className="line" style={{ background: 'var(--release)' }} />Scheduled release</span></div>
