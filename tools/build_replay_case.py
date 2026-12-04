@@ -19,6 +19,7 @@ from them before its gate (2026-12-04 21:00 UTC).
 from __future__ import annotations
 
 import argparse
+import bisect
 import json
 import sys
 from datetime import datetime, timezone
@@ -158,6 +159,15 @@ def main() -> int:
         print(f"no {symbol} quotes between {args.center} -{args.before}/+{args.after} min in {args.recording}", file=sys.stderr)
         return 1
     gaps, episodes = load_gaps(args.recording / "opportunities.jsonl", symbol, start, end, paper_ledger.DEFAULT_TOLERANCE_MS)
+
+    def mid_at(sym: str, venue: str, t: int):
+        """The case's own quotes: a venue's mid in force at t (at most 10 s old), for the lag check."""
+        series = quotes.get(venue) or []
+        i = bisect.bisect_right([p[0] for p in series], t) - 1
+        if i < 0 or t - series[i][0] > 10_000 or sym != symbol:
+            return None
+        return (series[i][1] + series[i][2]) / 2
+    paper_ledger.flag_lags(episodes, mid_at)      # gaps that look like a lagging venue: not counted in the tally
     case = {
         "id": args.id, "title": args.title, "subtitle": args.subtitle, "note": args.note,
         "recorded": args.recording.name, "pair": pair, "symbol": symbol,

@@ -363,6 +363,16 @@ class UIState:
             self._quotes = {}
         self._quotes.setdefault((symbol, venue), _QuoteSeries()).add(float(ts), bid, ask)
 
+    def mid_at(self, symbol: str, venue: str, t_ms: int) -> Optional[float]:
+        """A venue's mid price in force at t (its last quote at or before t, at most 10 s old), or None."""
+        series = getattr(self, "_quotes", {}).get((symbol, venue))
+        if series is None:
+            return None
+        pts = [p for p in series.window(t_ms, t_ms, lead=1) if p[0] <= t_ms]
+        if not pts or t_ms - pts[-1][0] > 10_000:
+            return None
+        return (pts[-1][1] + pts[-1][2]) / 2
+
     def quotes(self, symbol: str, start_ms: int, end_ms: int) -> List[Dict[str, Any]]:
         """Every venue's bid/ask for `symbol` between two times (the venue-gap chart for any gap today)."""
         return [{"venue": venue, "points": series.window(start_ms, end_ms)}
@@ -574,7 +584,12 @@ def build_router(ctx: UIContext) -> APIRouter:
         recent = [r for r in ctx.state.rows if now_ms - r["ts_ms"] <= 120_000]
         best = max(recent, key=lambda r: (r["confidence"], r["gap_pips"]), default=None)
         if best is not None:
-            best = {**best, "lasted_ms": ctx.state.lasted_ms(best["id"])}
+            # the same lagging-venue check as the money view, so the card never values a stale price
+            ctx.state.fold_ticks(ctx.tick_buffers())
+            cached = ledger_cache.get("episodes") or []
+            typical = statistics.median(e["gap_pips"] for e in cached) if cached else None
+            one = paper_ledger.flag_lags(paper_ledger.build_episodes([best]), ctx.state.mid_at, typical_gap=typical)
+            best = {**best, "lasted_ms": ctx.state.lasted_ms(best["id"]), "lag": one[0]["lag"] if one else None}
         try:
             health = ctx.news_health() or {}
         except Exception:
@@ -634,7 +649,12 @@ def build_router(ctx: UIContext) -> APIRouter:
         rows = ctx.state.rows
         key = (len(rows), rows[-1]["id"] if rows else None)
         if ledger_cache["key"] != key or time.time() - ledger_cache["at"] > 5.0:
-            episodes = await asyncio.to_thread(paper_ledger.build_episodes, list(rows), ctx.episode_tolerance_ms)
+            ctx.state.fold_ticks(ctx.tick_buffers())        # the last seconds of prices, for the lag check
+
+            def build() -> List[Dict[str, Any]]:
+                eps = paper_ledger.build_episodes(list(rows), ctx.episode_tolerance_ms)
+                return paper_ledger.flag_lags(eps, ctx.state.mid_at)      # gaps that look like a lagging venue
+            episodes = await asyncio.to_thread(build)
             ledger_cache.update(at=time.time(), key=key, episodes=episodes)
         now_ms = int(time.time() * 1000)
         since = now_ms - max(1, min(minutes, 2880)) * 60_000
@@ -684,7 +704,14 @@ def build_router(ctx: UIContext) -> APIRouter:
         lasted = episode_durations(rows, ctx.episode_tolerance_ms)
         for r in rows:
             r["lasted_ms"] = lasted.get(r["id"])
-        return {"episodes": paper_ledger.build_episodes(rows, ctx.episode_tolerance_ms), "detections": len(rows), "rows": rows}
+        episodes = paper_ledger.build_episodes(rows, ctx.episode_tolerance_ms)
+        # the lag check needs that day's prices: loaded once per day (shared with the quotes route)
+        if past_quotes.get("day") != path.parent.name:
+            past = UIState()
+            past.seed_bars(path.parent / "spot.jsonl")
+            past_quotes.update(day=path.parent.name, state=past)
+        paper_ledger.flag_lags(episodes, past_quotes["state"].mid_at)
+        return {"episodes": episodes, "detections": len(rows), "rows": rows}
 
     async def _day_payload(day: str) -> Optional[Dict[str, Any]]:
         listed = {d["day"]: d for d in await asyncio.to_thread(_recorded_days)}

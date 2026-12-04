@@ -98,6 +98,58 @@ def test_seed_rows_reloads_todays_recording_in_time_order(tmp_path):
     assert state.seed_rows(tmp_path / "missing.jsonl") == 0
 
 
+# -- gaps that look like a lagging venue (money view only; 4 Dec 2026, the US jobs report) -----------------------
+def _ep(ts, gap, pair="GBP/USD", buy="kraken", sell="truefx", release=None, i=None):
+    row = _row(ts, pair=pair, buy=1.29506, sell=1.29506 + gap * 0.0001 + 0.0003, gap=gap, buy_venue=buy, sell_venue=sell, i=i)
+    row["release_proximity"] = release
+    return pl.build_episodes([row])[0]
+
+
+def test_a_venue_that_has_not_moved_while_the_other_jumped_is_lagging():
+    t0 = 1_800_000_000_000
+    prices = {("GBPUSD", "kraken"): {t0 - 3000: 1.29500, t0: 1.29505},      # 0.5 pip: still the old price
+              ("GBPUSD", "truefx"): {t0 - 3000: 1.29500, t0: 1.29760}}      # 26 pips: the release jump
+    mid_at = lambda sym, venue, t: prices.get((sym, venue), {}).get(t)
+    lagging = pl.flag_lags([_ep(t0, 21.95)], mid_at)[0]
+    assert lagging["lag"] and "Kraken was lagging" in lagging["lag"]
+    calm = {("GBPUSD", "kraken"): {t0 - 3000: 1.29500, t0: 1.29510}, ("GBPUSD", "truefx"): {t0 - 3000: 1.29500, t0: 1.29512}}
+    quiet = pl.flag_lags([_ep(t0, 0.25)], lambda s, v, t: calm.get((s, v), {}).get(t))[0]
+    assert quiet["lag"] is None                                              # both moved a little: a normal gap
+    assert pl.flag_lags([_ep(t0, 0.25)], lambda s, v, t: None)[0]["lag"] is None   # no prices: no verdict
+
+
+def test_the_first_minute_of_a_release_and_oversized_gaps_are_flagged():
+    near = _ep(1, 0.4, release={"phase": "pre_release", "minutes": 0.1, "currency": "USD", "event": "Non-Farm Employment Change"})
+    later = _ep(2, 0.4, release={"phase": "post_release", "minutes": 5.5, "currency": "USD", "event": "x"})
+    usual = [_ep(10 + k, 0.2, i=k) for k in range(20)]
+    huge = _ep(99, 18.15, pair="USD/CHF")
+    pl.flag_lags([near, later, huge] + usual)
+    assert "big release (USD Non-Farm Employment Change)" in near["lag"]
+    assert later["lag"] is None and all(e["lag"] is None for e in usual)
+    assert "18.1 pips, over 2.5" in huge["lag"]                              # 10x the typical 0.2 pips, floored at 2.5
+
+
+def test_lagged_gaps_are_left_out_of_the_money_unless_counted():
+    good, lagged = _ep(1, 0.5), _ep(2, 21.95)
+    lagged["lag"] = "Kraken was lagging"
+    kw = dict(notional=1_000_000, kraken_fee=5e-6, other_fee=5e-6, basis="unusual")
+    out = pl.summarise([good, lagged], **kw)
+    assert out["trades"] == 1 and out["lagged"] == 1 and out["lagged_net"] > 2000
+    assert out["net"] == pytest.approx(pl.trade_value(good, **kw)["net"])
+    both = pl.summarise([good, lagged], include_lagged=True, **kw)
+    assert both["trades"] == 2 and both["lagged"] == 0 and both["net"] > out["net"]
+
+
+def test_mid_at_is_the_price_in_force_and_never_a_stale_one():
+    s = ui_routes.UIState()
+    s._quote_add("EURUSD", "truefx", 1_000, 1.08000, 1.08002)
+    s._quote_add("EURUSD", "truefx", 2_000, 1.08010, 1.08012)
+    assert s.mid_at("EURUSD", "truefx", 1_500) == pytest.approx(1.08001)
+    assert s.mid_at("EURUSD", "truefx", 2_000) == pytest.approx(1.08011)
+    assert s.mid_at("EURUSD", "truefx", 500) is None and s.mid_at("EURUSD", "truefx", 20_000) is None
+    assert s.mid_at("EURUSD", "kraken", 1_500) is None
+
+
 def test_macro_headlines_name_the_country_currency():
     assert ui_routes.macro_currencies("US Employers Unexpectedly Cut 6,000 Jobs, Unemployment Falls") == {"USD"}
     assert ui_routes.macro_currencies("Japan CPI rises 0.3%") == {"JPY"}

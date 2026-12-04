@@ -81,7 +81,9 @@ function eventsUpTo(c: Case, t: number, st: LedgerSettings) {
   }
   for (const e of c.episodes) if (e.start_ms <= t) {
     const v = summarise([e], st);
-    ev.push({ at: e.start_ms, tone: 'accent', label: 'Gap', text: `${venueName(e.buy_venue)} → ${venueName(e.sell_venue)} · ${e.gap_pips.toFixed(2)} pips · ${v.trades ? `taken: worth ${usd(v.gross, 2)}, net ${usd(v.net, 2)}` : 'skipped: smaller than the fee'}` });
+    ev.push({ at: e.start_ms, tone: v.lagged ? 'busy' : 'accent', label: 'Gap', text: `${venueName(e.buy_venue)} → ${venueName(e.sell_venue)} · ${e.gap_pips.toFixed(2)} pips · ${v.trades
+      ? `taken: worth ${usd(v.gross, 2)}, net ${usd(v.net, 2)}`
+      : v.lagged ? `not counted: looks like one venue lagging the other (${e.lag})` : 'skipped: smaller than the fee'}` });
   }
   return ev.sort((a, b) => b.at - a.at).slice(0, 40);
 }

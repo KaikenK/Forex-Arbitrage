@@ -9,7 +9,7 @@ import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { useRetail } from '@/lib/retail/store';
 import type { LedgerEpisode } from '@/lib/retail/api';
-import { FEE_PRESETS, NOTIONALS, feeFromPerMillion, feePerMillion, isTaken, summarise, tradeValue, usd, type LedgerSettings, type LedgerSummary } from '@/lib/retail/ledger';
+import { FEE_PRESETS, NOTIONALS, feeFromPerMillion, feePerMillion, isLagged, isTaken, summarise, tradeValue, usd, type LedgerSettings, type LedgerSummary } from '@/lib/retail/ledger';
 import { CumulativePnl } from '../charts';
 import { Chip, GLOSS, Term, fmtPrice, hhmm } from '../ui';
 import { useNow } from './Market';
@@ -47,7 +47,15 @@ export function verdict(s: LedgerSummary, st: LedgerSettings) {
   if (!s.detected) return 'No price gaps detected yet.';
   return `Arbex detected ${s.detected.toLocaleString()} price gaps and takes one only when it is worth more than its fees at that moment. `
     + `${s.trades.toLocaleString()} were taken at ${notionalText(st.notional)}, worth ${usd(s.gross)}, ${usd(s.net)} after an assumed fee of ${feeText(st)}; `
-    + `${s.skipped.toLocaleString()} were smaller than the fee and skipped.`;
+    + `${s.skipped.toLocaleString()} were smaller than the fee and skipped`
+    + (s.lagged ? `; ${s.lagged.toLocaleString()} looked like one venue lagging the other and are not counted.` : '.');
+}
+
+/** The gaps left out because they look like one venue still showing an old price (paper_ledger.flag_lags). */
+export function laggedNote(s: LedgerSummary, st: LedgerSettings) {
+  if (st.includeLagged || !s.lagged) return null;
+  return `${s.lagged.toLocaleString()} gap${s.lagged === 1 ? '' : 's'} that looked like one venue lagging the other ${s.lagged === 1 ? 'is' : 'are'} not counted `
+    + `(${usd(s.laggedNet)} if they were): in a sudden jump the slower venue still shows its old price for a few seconds, which no one could trade.`;
 }
 
 /** How much of the net came from gaps around a big release (one venue often lags the other in the jump). */
@@ -72,6 +80,7 @@ export function PnlCard() {
         <div style={{ background: 'var(--bg-subtle)', borderRadius: 12, padding: 12 }}><div className="small" style={{ color: 'var(--text-2)', fontWeight: 500 }}>Trading fees (assumed)</div><div className="num" style={{ fontSize: 20, fontWeight: 700, color: 'var(--down)' }}>{usd(-s.costs)}</div></div>
       </div>
       <p className="small muted" style={{ margin: '0 0 12px' }}>Assumed fee: {feeText(st)}. {HYPO_NOTE}</p>
+      {laggedNote(s, st) && <p className="small" style={{ margin: '0 0 12px', color: 'var(--busy)' }}>{laggedNote(s, st)}</p>}
       {releaseShare(s) && <p className="small" style={{ margin: '0 0 12px', color: 'var(--release)' }}>{releaseShare(s)}</p>}
       <Link className="btn full" href="/opportunities#pnl">See every gap →</Link>
     </div>
@@ -106,6 +115,9 @@ function Assumptions() {
         <div className="row" style={{ flexWrap: 'wrap' }}><Seg value={+fee.toFixed(2)} options={FEE_PRESETS} onChange={setFee} />
           <span className="small muted">or $</span><span className="field" style={{ margin: 0 }}><DollarInput label="Trading fee in dollars per million per leg" value={fee} onChange={setFee} /></span></div>
         <div className="small muted" style={{ marginTop: 6 }}>Each gap is two trades (buy on one venue, sell on the other), so the fee is paid twice.</div></div>
+      <div><div className="small" style={{ fontWeight: 600, marginBottom: 6 }}>Gaps that look like a lagging venue</div>
+        <Seg value={st.includeLagged ? 1 : 0} options={[[0, 'Leave out'], [1, 'Count them']]} onChange={(v) => set({ includeLagged: v === 1 })} />
+        <div className="small muted" style={{ marginTop: 6 }}>One venue moved 3+ pips in 3 seconds while the other stood still, the first minute of a big release, or a gap 10× the usual size.</div></div>
     </div>
   );
 }
@@ -126,6 +138,7 @@ export function PnlSection({ pair }: { pair?: string }) {
         <div className="card stat"><div className="lbl">Net made</div><div className="val num" style={{ color: `var(--${s.net >= 0 ? 'up' : 'down'})` }}>{usd(s.net)}</div><div className="cap">only gaps worth more than their fees are taken</div></div>
       </div>
       <p style={{ margin: '0 0 12px' }}><b>{verdict(s, st)}</b></p>
+      {laggedNote(s, st) && <p className="small" style={{ margin: '-4px 0 12px', color: 'var(--busy)' }}>{laggedNote(s, st)}</p>}
       {releaseShare(s) && <p className="small" style={{ margin: '-4px 0 12px', color: 'var(--release)' }}>{releaseShare(s)}</p>}
       <div className="grid split-420" style={{ alignItems: 'start' }}>
         <div><CumulativePnl series={s.series} startMs={s.series[0]?.t ?? now} endMs={endMs || now} />
@@ -135,13 +148,13 @@ export function PnlSection({ pair }: { pair?: string }) {
       <div className="table-wrap" style={{ marginTop: 16 }}><table><thead><tr><th>Time</th><th>Pair</th><th>Buy at</th><th>Sell at</th>
         <th><Term word="Gap" def={GLOSS.gap} /></th>
         <th style={{ textAlign: 'right' }}>Value</th><th style={{ textAlign: 'right' }}>Fee</th><th style={{ textAlign: 'right' }}>Net</th><th className="hide-sm">Seen</th></tr></thead><tbody>
-        {latest.map((e: LedgerEpisode) => { const v = tradeValue(e, st), taken = isTaken(e, st); return (
+        {latest.map((e: LedgerEpisode) => { const v = tradeValue(e, st), taken = isTaken(e, st), lagged = isLagged(e, st); return (
           <tr key={e.id}><td className="num muted">{hhmm(e.start_ms, true)}</td><td><b>{e.pair}</b></td>
             <td className="num">{venueName(e.buy_venue)} {fmtPrice(e.buy_price, e.pair)}</td><td className="num">{venueName(e.sell_venue)} {fmtPrice(e.sell_price, e.pair)}</td>
             <td className="num">{e.gap_pips.toFixed(2)} <Term word="pips" def={GLOSS.pip} /></td>
             <td className="num" style={{ textAlign: 'right', color: 'var(--up)' }}>{usd(v.gross, 2)}</td>
             <td className="num" style={{ textAlign: 'right', color: 'var(--down)' }}>{usd(-v.costs, 2)}</td>
-            <td className="num" style={{ textAlign: 'right', fontWeight: 700, color: taken ? 'var(--up)' : 'var(--text-3)' }}>{taken ? usd(v.net, 2) : <span title={`Worth ${usd(v.gross, 2)}, less than the ${usd(v.costs, 2)} fee`}>skipped</span>}</td>
+            <td className="num" style={{ textAlign: 'right', fontWeight: 700, color: taken ? 'var(--up)' : 'var(--text-3)' }}>{taken ? usd(v.net, 2) : lagged ? <span title={e.lag || ''} style={{ color: 'var(--busy)' }}>lag: not counted</span> : <span title={`Worth ${usd(v.gross, 2)}, less than the ${usd(v.costs, 2)} fee`}>skipped</span>}</td>
             <td className="num muted hide-sm">{e.detections}× · {((e.end_ms - e.start_ms) / 1000).toFixed(1)} s</td></tr>); })}
         {!latest.length && <tr><td colSpan={9} className="muted">No gaps yet. A gap appears here the moment Arbex detects one.</td></tr>}
       </tbody></table></div>
@@ -150,7 +163,7 @@ export function PnlSection({ pair }: { pair?: string }) {
 }
 
 /** One line for the Best-opportunity card: what this gap makes at the assumed fee. */
-export function GapValue({ buy, sell, pair, buyVenue, sellVenue, gapPips }: { buy: number | null; sell: number | null; pair: string; buyVenue: string; sellVenue: string; gapPips: number }) {
+export function GapValue({ buy, sell, pair, buyVenue, sellVenue, gapPips, lag }: { buy: number | null; sell: number | null; pair: string; buyVenue: string; sellVenue: string; gapPips: number; lag?: string | null }) {
   const st = useRetail((s) => s.ledgerSettings);
   if (buy == null || sell == null) return null;
   const [b, q] = pair.split('/'), mid = (buy + sell) / 2;
@@ -161,8 +174,10 @@ export function GapValue({ buy, sell, pair, buyVenue, sellVenue, gapPips }: { bu
   if (!Number.isFinite(v.net)) return null;
   return (
     <div className="small" style={{ color: 'var(--text-2)', marginBottom: 8 }}><Chip>Hypothetical</Chip>{' '}
-      On {notionalText(st.notional)}: worth <b style={{ color: 'var(--up)' }}>{usd(v.gross, 2)}</b> · fee {usd(-v.costs, 2)} · {v.net > 0
-        ? <>net <b style={{ color: 'var(--up)' }}>{usd(v.net, 2)}</b></>
-        : <b>skipped: smaller than the fee</b>}</div>
+      On {notionalText(st.notional)}: worth <b style={{ color: 'var(--up)' }}>{usd(v.gross, 2)}</b> · fee {usd(-v.costs, 2)} · {lag && !st.includeLagged
+        ? <b style={{ color: 'var(--busy)' }} title={lag}>not counted: looks like one venue lagging the other</b>
+        : v.net > 0
+          ? <>net <b style={{ color: 'var(--up)' }}>{usd(v.net, 2)}</b></>
+          : <b>skipped: smaller than the fee</b>}</div>
   );
 }

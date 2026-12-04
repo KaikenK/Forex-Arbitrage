@@ -181,7 +181,7 @@ function BestOpportunity() {
         {best.usual_gap_pips >= 0
           ? `The sell price is ${best.full_diff_pips.toFixed(1)} pips above the buy price; it is usually ${best.usual_gap_pips.toFixed(1)} pips above, so ${best.gap_pips.toFixed(2)} pips is the unusual part Arbex counts as the gap.`
           : `The sell price is ${best.full_diff_pips >= 0 ? `${best.full_diff_pips.toFixed(1)} pips above` : `${Math.abs(best.full_diff_pips).toFixed(1)} pips below`} the buy price; it is usually ${Math.abs(best.usual_gap_pips).toFixed(1)} pips below, so it is ${best.gap_pips.toFixed(2)} pips higher than usual: that is the gap.`}</div>}
-      <GapValue buy={best.buy_price} sell={best.sell_price} pair={best.pair} buyVenue={best.buy_venue} sellVenue={best.sell_venue} gapPips={best.gap_pips} />
+      <GapValue buy={best.buy_price} sell={best.sell_price} pair={best.pair} buyVenue={best.buy_venue} sellVenue={best.sell_venue} gapPips={best.gap_pips} lag={best.lag} />
       <div className="row"><b style={{ fontWeight: 500 }}><Term word="Confidence" def={GLOSS.confidence} /></b><span className="grow" /><b className="num" style={{ fontSize: 15 }}>{Math.round(best.confidence * 100)}%</b></div>
       <div className="bar" style={{ height: 8, margin: '6px 0 10px' }}><i style={{ width: `${Math.round(best.confidence * 100)}%` }} /></div>
       {pen > 0 && <div className="row small" style={{ color: 'var(--text-2)', marginBottom: 6 }}><Chip tone="busy">News risk</Chip>−{Math.round(pen * 100)} pts · {best.risk_reason}</div>}

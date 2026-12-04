@@ -23,6 +23,8 @@ export interface OppRow {
   risk_penalty: number; stale_caution: number; older_leg_age_ms: number | null; applied: boolean;
   risk_ratio: number | null; expected_move_bps: number | null; release_proximity: unknown; risk_reason: string | null;
   shadow_penalty: number; lasted_ms?: number | null;
+  /** on the snapshot's best opportunity: why it looks like a lagging venue, or null */
+  lag?: string | null;
   // the shown prices differ by the full difference = the venues' usual offset + the detected (unusual) gap
   full_diff_pips?: number | null; usual_gap_pips?: number | null;
   news_state?: 'ok' | 'learning' | 'unavailable';
@@ -41,6 +43,8 @@ export interface LedgerEpisode {
   full_diff_pips: number; usual_gap_pips: number; gap_pips: number; max_gap_pips: number;
   gross_usd_per_unit: number; unusual_usd_per_unit: number; notional_usd_per_unit: number;
   confidence: number | null; risk_penalty: number; risk_ratio: number | null; release: boolean;
+  /** why the gap looks like one venue lagging the other (paper_ledger.flag_lags), or null */
+  lag?: string | null;
 }
 export interface LedgerResp { as_of: number; episodes: LedgerEpisode[]; tolerance_ms: number; detections: number;
   defaults: { notional: number; kraken_fee: number; other_fee: number } }
