@@ -18,7 +18,7 @@ export function ArticleRowWide({ a }: { a: NewsItem }) {
   return (
     <Link href="/news" className="article" style={{ color: 'inherit' }} onClick={() => useRetail.getState().set({ articleId: a.id, panelOpen: true })}>
       <span className="t num">{hhmm(a.published_ms ?? a.received_ms)}</span>
-      <span className="s">{a.source}</span>
+      <span className="s" title={a.source}>{a.source}</span>
       <span className="h">{a.headline}</span>
       <span className="tags">{a.currencies.map((c) => <Chip key={c}>{c}</Chip>)}<Chip tone={levelTone(a.level)}>{impactLabel(a)}</Chip></span>
     </Link>

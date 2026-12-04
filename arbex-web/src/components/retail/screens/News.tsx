@@ -119,10 +119,19 @@ export function NewsScreen() {
     .sort((x, y) => (y.published_ms ?? y.received_ms ?? 0) - (x.published_ms ?? x.received_ms ?? 0)), [news, filter]);
   const selected = (news?.items || []).find((a) => a.id === articleId) || items[0];
   // (the list is newest first by publication time; the panel opens on the newest)
+  // rows show only a time, so headlines from earlier days sit under a day heading (the list keeps
+  // headlines from several days, and "14:30" under "Earlier" read as out of order)
   const groups = useMemo(() => {
-    const g: [string, NewsItem[]][] = [['LAST 15 MINUTES', []], ['LAST HOUR', []], ['EARLIER', []]];
-    for (const a of items) { const age = now - (a.published_ms ?? a.received_ms ?? 0); g[age < 900_000 ? 0 : age < 3_600_000 ? 1 : 2][1].push(a); }
-    return g.filter(([, xs]) => xs.length);
+    const g = new Map<string, NewsItem[]>();
+    const day = (ms: number) => new Date(ms).toDateString();
+    const today = day(now), yesterday = day(now - 86_400_000);
+    for (const a of items) {
+      const t = a.published_ms ?? a.received_ms ?? 0, age = now - t;
+      const label = age < 900_000 ? 'LAST 15 MINUTES' : age < 3_600_000 ? 'LAST HOUR' : day(t) === today ? 'EARLIER TODAY'
+        : day(t) === yesterday ? 'YESTERDAY' : new Date(t).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }).toUpperCase();
+      const xs = g.get(label); if (xs) xs.push(a); else g.set(label, [a]);
+    }
+    return [...g.entries()];
   }, [items, now]);
   const eur = news?.pairs['EUR/USD'];
   return (
