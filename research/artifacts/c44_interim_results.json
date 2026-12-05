@@ -1,0 +1,196 @@
+{
+  "framing": "C44 interim, pre-specified 2026-11-21; descriptive, no decision weight",
+  "generated_at": "2026-12-05T07:23:52.387778+00:00",
+  "cloud_data": "C:\\Users\\xyreo\\arbex\\cloud_data",
+  "I1_ranking": {
+    "rows": 216235,
+    "skipped": {
+      "after_window_end": 597,
+      "no_raw_confidence_score": 0
+    },
+    "window": [
+      "2026-11-21T12:43:00+00:00",
+      "2026-12-04T21:00:00+00:00"
+    ],
+    "ranking": {
+      "auc": {
+        "detector": 0.960233513679009,
+        "plus_risk": 0.9555434916680047,
+        "plus_risk_direction": 0.9548087003827025,
+        "plus_window": 0.9602214011482846,
+        "plus_window_risk_direction": 0.9545611203916832,
+        "plus_window_v2": 0.9603017499042373,
+        "plus_window_v2_directional": 0.9602099912482243,
+        "adjusted": 0.9555493712768351
+      },
+      "ci95": {
+        "detector": [
+          0.9399460729359538,
+          0.9749768483480687
+        ],
+        "plus_risk": [
+          0.9328831726756944,
+          0.9731579808242008
+        ],
+        "plus_risk_minus_detector": [
+          -0.00770430749380063,
+          -0.0012423481873215971
+        ],
+        "plus_risk_direction": [
+          0.9318092955503227,
+          0.9728480437885428
+        ],
+        "plus_risk_direction_minus_detector": [
+          -0.008782589905954371,
+          -0.001696957877980205
+        ],
+        "plus_window": [
+          0.9398664015494438,
+          0.97493858447292
+        ],
+        "plus_window_minus_detector": [
+          -0.00018276344373293618,
+          0.00012495249164401468
+        ],
+        "plus_window_risk_direction": [
+          0.9312779581826788,
+          0.9726908724132032
+        ],
+        "plus_window_risk_direction_minus_detector": [
+          -0.00915380427463224,
+          -0.0017961847989652476
+        ],
+        "plus_window_v2": [
+          0.9400055239798781,
+          0.9749051847818976
+        ],
+        "plus_window_v2_minus_detector": [
+          -0.00036496614659493334,
+          0.0005428159303441619
+        ],
+        "plus_window_v2_directional": [
+          0.9399016534554706,
+          0.9749346490607536
+        ],
+        "plus_window_v2_directional_minus_detector": [
+          -0.00022430011487079292,
+          0.00017168048145576592
+        ],
+        "adjusted": [
+          0.9328680074467138,
+          0.9731596432031042
+        ],
+        "adjusted_minus_detector": [
+          -0.007705893704344513,
+          -0.001228883123319433
+        ]
+      },
+      "n": 216235,
+      "n_days": 12,
+      "positives": 212105
+    },
+    "realised_edge_pips": {
+      "mean": 3.178039632807222,
+      "median": 2.80000000000058,
+      "n": 216235
+    },
+    "not_still_crossed": 4130
+  },
+  "I2_latency": {
+    "pre_registration": "RESEARCH_TRACKER \u00a76 ARRIVAL-LATENCY STUDY (2026-11-02)",
+    "since": "2026-11-21T12:43:00+00:00",
+    "until": "2026-12-04T21:00:00+00:00",
+    "computed_at": "2026-12-05T07:43:13.299708+00:00",
+    "rows": 12,
+    "releases": 9,
+    "receipt_latency": {
+      "n": 12,
+      "median_min": 32.561715575,
+      "p25_min": 6.981839491666666,
+      "p75_min": 63.16838984166667,
+      "within_1_min": 0.08333333333333333,
+      "within_2_min": 0.08333333333333333,
+      "within_5_min": 0.25,
+      "within_15_min": 0.3333333333333333
+    },
+    "publisher_latency": {
+      "n": 12,
+      "median_min": 0.5583333333333333,
+      "p25_min": 0.20833333333333334,
+      "p75_min": 1.7333333333333334,
+      "within_1_min": 0.6666666666666666,
+      "within_2_min": 0.75,
+      "within_5_min": 0.8333333333333334,
+      "within_15_min": 0.8333333333333334
+    },
+    "effective_latency": {
+      "n": 9,
+      "median_min": 32.69836551666667,
+      "p25_min": 4.3549025666666665,
+      "p75_min": 63.97216566666667,
+      "within_1_min": 0.1111111111111111,
+      "within_2_min": 0.1111111111111111,
+      "within_5_min": 0.3333333333333333,
+      "within_15_min": 0.3333333333333333
+    },
+    "by_source": {
+      "https://apps.bea.gov/rss/rss.xml": {
+        "n": 1,
+        "median_min": 0.1652678,
+        "p25_min": 0.1652678,
+        "p75_min": 0.1652678,
+        "within_1_min": 1.0,
+        "within_2_min": 1.0,
+        "within_5_min": 1.0,
+        "within_15_min": 1.0
+      },
+      "https://feeds.bloomberg.com/economics/news.rss": {
+        "n": 1,
+        "median_min": 7.857485133333333,
+        "p25_min": 7.857485133333333,
+        "p75_min": 7.857485133333333,
+        "within_1_min": 0.0,
+        "within_2_min": 0.0,
+        "within_5_min": 0.0,
+        "within_15_min": 1.0
+      },
+      "https://investinglive.com/feed/news": {
+        "n": 8,
+        "median_min": 33.00535790833334,
+        "p25_min": 32.42506324583333,
+        "p75_min": 63.16838984166667,
+        "within_1_min": 0.0,
+        "within_2_min": 0.0,
+        "within_5_min": 0.125,
+        "within_15_min": 0.125
+      },
+      "https://www.cnbc.com/id/100003114/device/rss/rss.html": {
+        "n": 1,
+        "median_min": 2.5767229,
+        "p25_min": 2.5767229,
+        "p75_min": 2.5767229,
+        "within_1_min": 0.0,
+        "within_2_min": 0.0,
+        "within_5_min": 1.0,
+        "within_15_min": 1.0
+      },
+      "https://www.cnbc.com/id/20910258/device/rss/rss.html": {
+        "n": 1,
+        "median_min": 4663.785927583333,
+        "p25_min": 4663.785927583333,
+        "p75_min": 4663.785927583333,
+        "within_1_min": 0.0,
+        "within_2_min": 0.0,
+        "within_5_min": 0.0,
+        "within_15_min": 0.0
+      }
+    },
+    "observed_offset_min": null,
+    "offset_rule": "median effective latency rounded up to (1, 2, 3, 5, 10, 15); None if < 10 releases",
+    "coverage": {
+      "calendar_events": 7,
+      "matched": 4,
+      "coverage": 0.5714285714285714
+    }
+  }
+}
