@@ -98,4 +98,5 @@ def test_the_fitted_score_finds_a_volatility_signal_the_detector_misses():
                          "tradable": bool(rng.random() < 1 / (1 + math.exp(-(2 * z - 1)))), "edge_after": z - 0.5})
     out = er.evaluate(rows, draws=20)
     assert out["auc"]["exec_risk"] > out["auc"]["detector"] + 0.1          # the detector here is noise
-    assert set(out["auc"]) >= {"recorded_adjusted", "retail_ui_penalty", "ceiling_gbm", "exec_risk_no_news"}
+    assert set(out["auc"]) >= {"recorded_adjusted", "retail_ui_penalty", "ceiling_gbm", "exec_risk_no_news", "readable"}
+    assert out["auc"]["readable"] > out["auc"]["detector"] + 0.1

@@ -272,6 +272,40 @@ def fit_exec_risk(X, y, *, news: bool = True):
     return best.x
 
 
+READABLE_NAMES = ["z = (gap - fee) / sigma", "buy venue jumped (pips / sigma)", "sell venue jumped (pips / sigma)",
+                  "spreads (pips)", "TrueFX quote age (s)", "log gap", "GBPUSD", "USDCHF", "USDJPY"]
+
+
+def readable_matrix(rows, *, news: bool = False):
+    """The readable candidate (added 2026-12-05 after the first development run): a logistic score on a few
+    gap-specific terms. Clipped so one odd quote cannot dominate."""
+    sig = _arr(rows, "sigma")
+    sig = np.where(np.isnan(sig), np.nanmedian(sig), np.maximum(sig, 0.05))
+    gap, fee = _arr(rows, "gap"), _arr(rows, "fee")
+    mb, ms = np.nan_to_num(_arr(rows, "move_b")), np.nan_to_num(_arr(rows, "move_s"))
+    age = np.nan_to_num(_arr(rows, "age_ref_ms"), nan=1500.0) / 1000
+    pair = np.array([r["pair"] for r in rows])
+    cols = [np.clip((gap - fee) / sig, -5, 10), np.clip(mb / sig, 0, 20), np.clip(ms / sig, 0, 20),
+            np.clip(_arr(rows, "spread_b") + _arr(rows, "spread_s"), 0, 20), np.clip(age, 0, 10),
+            np.log(np.maximum(gap, 0.05))] + [(pair == p).astype(float) for p in ("GBPUSD", "USDCHF", "USDJPY")]
+    if news:
+        ratio = np.nan_to_num(_arr(rows, "ratio", 1.0), nan=1.0)
+        rel = _arr(rows, "rel_min")
+        cols += [np.log(np.maximum(ratio, 0.1)), ((~np.isnan(rel)) & (np.abs(rel) <= 1.0)).astype(float)]
+    return np.column_stack(cols)
+
+
+def fit_readable(F, y):
+    from sklearn.linear_model import LogisticRegression
+    mu, sd = F.mean(0), F.std(0) + 1e-9
+    m = LogisticRegression(max_iter=3000).fit((F - mu) / sd, y)
+    return {"mean": mu.tolist(), "sd": sd.tolist(), "coef": m.coef_[0].tolist(), "intercept": float(m.intercept_[0])}
+
+
+def readable_logit(model, F):
+    return ((F - np.array(model["mean"])) / np.array(model["sd"])) @ np.array(model["coef"]) + model["intercept"]
+
+
 def feature_matrix(rows, *, news: bool):
     cols = ["det", "gap", "usual", "spread_b", "spread_s", "move_b", "move_s", "sigma", "age_ref_ms", "hour"]
     if news:
@@ -321,6 +355,10 @@ def evaluate(rows, *, draws: int = 1000, seed: int = 20261205) -> dict:
             return exec_risk_logit(p, {k: v[te] for k, v in X.items()}, news=news)
         scores[name] = leave_one_day_out(rows, fp)
         fitted[name] = [float(v) for v in fit_exec_risk(X, y, news=news)]
+    for name, news in (("readable", False), ("readable_with_news", True)):
+        F = readable_matrix(rows, news=news)
+        scores[name] = leave_one_day_out(rows, lambda tr, te, F=F: readable_logit(fit_readable(F[tr], y[tr]), F[te]))
+        fitted[name] = fit_readable(F, y)
     for name, news in (("ceiling_gbm", True), ("ceiling_gbm_no_news", False)):
         F = feature_matrix(rows, news=news)
         def fp(tr, te, F=F):
@@ -355,6 +393,22 @@ def evaluate(rows, *, draws: int = 1000, seed: int = 20261205) -> dict:
             "top_share": top, "fitted_exec_risk_params_all_days": fitted}
 
 
+def transfer(train: list[dict], test: list[dict]) -> dict:
+    """Fit on one recorder (all its days), score the other: the laptop is a second network and code version."""
+    from sklearn.ensemble import HistGradientBoostingClassifier
+    ytr = np.array([r["tradable"] for r in train], float)
+    yte = np.array([r["tradable"] for r in test], float)
+    p = fit_exec_risk(design(train), ytr, news=False)
+    readable = fit_readable(readable_matrix(train), ytr)
+    gbm = HistGradientBoostingClassifier(max_iter=200, learning_rate=0.05, max_leaf_nodes=31, random_state=0)
+    gbm.fit(feature_matrix(train, news=False), ytr)
+    return {"n_test": len(test), "auc": {
+        "detector": auc(_arr(test, "det"), yte),
+        "exec_risk_no_news": auc(exec_risk_logit(p, design(test), news=False), yte),
+        "readable": auc(readable_logit(readable, readable_matrix(test)), yte),
+        "ceiling_gbm_no_news": auc(gbm.predict_proba(feature_matrix(test, news=False))[:, 1], yte)}}
+
+
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--cloud", type=Path, required=True)
@@ -365,6 +419,7 @@ def main(argv=None) -> None:
     a.cache.mkdir(parents=True, exist_ok=True)
     report = {"framing": "news penalty v3 development, exploratory (tracker §6, 2026-12-05); no decision weight",
               "generated_at": datetime.now(UTC).isoformat(), "delay_ms": DELAY_MS}
+    datasets: dict[str, list] = {}
     for name, root, cloud, start, end in (("cloud_dev", a.cloud / "recordings", True, DEV_START, DEV_END),
                                          ("laptop_check", a.laptop, False, datetime(2026, 11, 1, tzinfo=UTC),
                                           datetime(2026, 12, 5, tzinfo=UTC))):
@@ -378,6 +433,9 @@ def main(argv=None) -> None:
             pickle.dump(rows, open(cache, "wb"))
         print(f"{name}: {len(rows):,} gaps", flush=True)
         report[name] = evaluate(rows)
+        datasets[name] = rows
+    if "cloud_dev" in datasets and "laptop_check" in datasets:
+        report["transfer_cloud_to_laptop"] = transfer(datasets["cloud_dev"], datasets["laptop_check"])
     a.out.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report, indent=2))
 
