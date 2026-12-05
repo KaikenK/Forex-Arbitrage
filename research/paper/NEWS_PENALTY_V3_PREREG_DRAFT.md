@@ -8,7 +8,7 @@ Nothing in the test sample has been opened. The cloud data from 2026-12-06 22:00
 
 The readable tradability score, frozen in `research/artifacts/exec_risk_v3_frozen.json`:
 - **Fit:** fitted on the development data (cloud, 2026-11-21 → 2026-12-04 21:00 UTC, 42,997 gaps).
-- **Checksum:** sha256 `30a68a2eb81c80ec2818cc94b2117a794f8de9c24dd84603399d0e0d3a75625f`.
+- **Checksum:** sha256 `30a68a2eb81c80ec2818cc94b2117a794f8de9c24dd84603399d0e0d3a75625f`, taken of the file as stored in git with LF line endings (`git show <commit>:research/artifacts/exec_risk_v3_frozen.json`); a Windows checkout may rewrite the endings.
 - **Formula:** logit P(tradable after 2.6 s) = intercept + Σ coef × (term − mean) / sd.
 - **Terms**, as computed by `research.exec_risk.readable_matrix`:
   - the gap net of fees over the pair's recent volatility per poll;
