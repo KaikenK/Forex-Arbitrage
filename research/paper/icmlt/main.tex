@@ -78,7 +78,10 @@ including results that went against our expectation (Sections~\ref{sec:method} a
 
 \section{Related Work}
 \emph{Arbitrage and microstructure.} Algorithmic traders remove triangular opportunities in FX~\cite{chaboud2014,fenn2009},
-and genuine latency races last milliseconds~\cite{aquilina2022}. Foucault et al.~\cite{foucault2017} show that much apparent arbitrage is
+and genuine latency races last milliseconds~\cite{aquilina2022}. On tradable interdealer quotes, covered-interest and triangular
+deviations exist but are small and short-lived~\cite{akram2008}, and the risk of being filled on only one leg erodes their value~\cite{kozhan2012}.
+When one asset trades on several venues, arbitrage ties the prices together, but each venue contributes differently to price discovery~\cite{hasbrouck1995};
+on crypto exchanges, which also list the fiat pairs studied here, persistent cross-venue price differences arise where capital cannot move freely~\cite{makarov2020}. Foucault et al.~\cite{foucault2017} show that much apparent arbitrage is
 ``toxic'': it is taken by traders who see a stale quote. We use this to design the stale-quote caution and the lagging-venue
 rule below.
 
@@ -149,12 +152,12 @@ not receipt, and persist across restarts, replaying a recorded day reduced the s
 \begin{adjustbox}{max width=\columnwidth}
 \begin{tabular}{@{}lccp{0.36\columnwidth}@{}}
 \toprule
-Channel & Cap & Applied & Input\
+Channel & Cap & Applied & Input\\
 \midrule
-Risk & 0.06 & Yes (from 21 Nov 2026) & Headline activity against normal; release window\
-Direction & 0.03 & No (logged) & Predicted direction against the gap's side\
-Window & 0.08 & No (logged) & Time around a scheduled release\
-Stale quote & 0.05 & Yes & Quote age, 0 below 1\,s to the cap at 5\,s\
+Risk & 0.06 & Yes (from 21 Nov 2026) & Headline activity against normal; release window\\
+Direction & 0.03 & No (logged) & Predicted direction against the gap's side\\
+Window & 0.08 & No (logged) & Time around a scheduled release\\
+Stale quote & 0.05 & Yes & Quote age, 0 below 1\,s to the cap at 5\,s\\
 \bottomrule
 \end{tabular}
 \end{adjustbox}
