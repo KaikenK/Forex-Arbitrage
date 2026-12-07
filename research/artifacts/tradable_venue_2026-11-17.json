@@ -3,6 +3,7 @@
     "kind": "session",
     "name": "2026-11-17",
     "path": "C:\\dev\\Forex-Arbitrage\\research\\recordings\\2026-11-17",
+    "venue_b": "dukascopy",
     "pairs": [
       "EUR/USD",
       "GBP/USD",
@@ -31,6 +32,7 @@
     }
   },
   "config": {
+    "venue_b": "dukascopy",
     "primary_max_age_ms": 1000,
     "max_age_values_ms": [
       250,
@@ -40,16 +42,90 @@
     "episode_tolerance_ms": 3000,
     "notional_base_units": 1000000.0,
     "fee_scenarios": {
-      "retail": {
+      "fx_only_account": {
         "kraken_per_leg": 0.002,
         "dukascopy_per_leg": 3.5e-05
       },
-      "institutional": {
-        "kraken_per_leg": 5e-06,
+      "kraken_1m_crypto": {
+        "kraken_per_leg": 0.0002,
+        "dukascopy_per_leg": 3.5e-05
+      },
+      "kraken_best_tier": {
+        "kraken_per_leg": 1e-05,
         "dukascopy_per_leg": 5e-06
       }
     },
-    "fee_note": "Both fee sets are ASSUMED (task brief, 2026-12-07) and must be verified by the authors: retail Kraken 0.20%/leg, retail Dukascopy 0.0035%/leg (~$35/$1M), institutional both 0.0005%/leg (~$5/$1M).",
+    "fee_labels": {
+      "fx_only_account": "FX-only account: Kraken 0.20% per leg, Dukascopy $35 per $1M",
+      "kraken_1m_crypto": "Kraken $1M+ crypto tier: Kraken 0.02% per leg, Dukascopy $35 per $1M",
+      "kraken_best_tier": "Kraken best tier ($100M+): Kraken 0.001% per leg, Dukascopy $5 per $1M"
+    },
+    "fees_verified_on": "2026-12-07",
+    "fee_sources": {
+      "kraken": [
+        "https://www.kraken.com/pro/fees",
+        "https://support.kraken.com/articles/360039299431-how-do-stablecoin-fx-fees-work"
+      ],
+      "dukascopy": [
+        "https://www.dukascopy.com/swiss/english/about/fee-schedule/"
+      ]
+    },
+    "kraken_fx_taker_tiers": [
+      {
+        "tier": "$0+",
+        "min_30d_crypto_volume_usd": 0.0,
+        "kraken_fee_per_leg": 0.002
+      },
+      {
+        "tier": "$50K+",
+        "min_30d_crypto_volume_usd": 50000.0,
+        "kraken_fee_per_leg": 0.0016
+      },
+      {
+        "tier": "$100K+",
+        "min_30d_crypto_volume_usd": 100000.0,
+        "kraken_fee_per_leg": 0.0012
+      },
+      {
+        "tier": "$250K+",
+        "min_30d_crypto_volume_usd": 250000.0,
+        "kraken_fee_per_leg": 0.0008
+      },
+      {
+        "tier": "$500K+",
+        "min_30d_crypto_volume_usd": 500000.0,
+        "kraken_fee_per_leg": 0.0004
+      },
+      {
+        "tier": "$1M+",
+        "min_30d_crypto_volume_usd": 1000000.0,
+        "kraken_fee_per_leg": 0.0002
+      },
+      {
+        "tier": "$10M+",
+        "min_30d_crypto_volume_usd": 10000000.0,
+        "kraken_fee_per_leg": 0.0001
+      },
+      {
+        "tier": "$100M+",
+        "min_30d_crypto_volume_usd": 100000000.0,
+        "kraken_fee_per_leg": 1e-05
+      }
+    ],
+    "dukascopy_swfx_usd_per_million": [
+      35,
+      33,
+      30,
+      25,
+      18,
+      16,
+      15,
+      14,
+      10,
+      5
+    ],
+    "breakeven_dukascopy_fee_per_leg": 3.5e-05,
+    "fee_note": "Published fees verified on 2026-12-07 (Kraken fee page, Kraken stablecoin FX fee article, Dukascopy SWFX fee schedule). Fiat/fiat trades do not count toward Kraken's 30-day volume, so an FX-only account stays at the 0.20% tier.",
     "lag_search_ms": 5000,
     "lag_step_ms": 10,
     "lag_sensitivity_ms": 250,
@@ -58,6 +134,9 @@
       1000,
       2000,
       5000
+    ],
+    "excluded_pairs": [
+      "USD/JPY"
     ]
   },
   "clock_alignment": {
@@ -180,6 +259,9 @@
   "results": {
     "250": {
       "max_age_ms": 250,
+      "excluded_pairs": [
+        "USD/JPY"
+      ],
       "crosses": 1815,
       "episodes": 574,
       "size_pips": {
@@ -211,9 +293,10 @@
         "skipped_pairs": 0,
         "share": 0.5034
       },
+      "gross_usd": 272177.2,
       "fee_scenarios": {
-        "retail": {
-          "scenario": "retail",
+        "fx_only_account": {
+          "scenario": "fx_only_account",
           "fees_per_leg": {
             "kraken": 0.002,
             "dukascopy": 3.5e-05
@@ -227,21 +310,136 @@
           "capped_episodes": 574,
           "capped_net_usd": -1117.05
         },
-        "institutional": {
-          "scenario": "institutional",
+        "kraken_1m_crypto": {
+          "scenario": "kraken_1m_crypto",
           "fees_per_leg": {
-            "kraken": 5e-06,
+            "kraken": 0.0002,
+            "dukascopy": 3.5e-05
+          },
+          "episodes": 574,
+          "gross_usd": 272177.2,
+          "costs_usd": 154161.93,
+          "net_usd": 118015.27,
+          "profitable_episodes": 573,
+          "profitable_net_usd": 118045.72,
+          "capped_episodes": 574,
+          "capped_net_usd": 168.5
+        },
+        "kraken_best_tier": {
+          "scenario": "kraken_best_tier",
+          "fees_per_leg": {
+            "kraken": 1e-05,
             "dukascopy": 5e-06
           },
           "episodes": 574,
           "gross_usd": 272177.2,
-          "costs_usd": 6560.08,
-          "net_usd": 265617.12,
+          "costs_usd": 9840.12,
+          "net_usd": 262337.07,
           "profitable_episodes": 574,
-          "profitable_net_usd": 265617.12,
+          "profitable_net_usd": 262337.07,
           "capped_episodes": 574,
-          "capped_net_usd": 329.2
+          "capped_net_usd": 325.63
         }
+      },
+      "breakeven": {
+        "episodes": 574,
+        "total_fee_pips": {
+          "n": 574,
+          "median": 4.4,
+          "p90": 5.6
+        },
+        "total_fee_pct_of_notional": {
+          "n": 574,
+          "median": 0.034069,
+          "p90": 0.066654
+        },
+        "other_fee_per_leg": 3.5e-05,
+        "kraken_fee_per_leg_pct": {
+          "n": 574,
+          "median": 0.030569,
+          "p90": 0.063154
+        },
+        "tiers": [
+          {
+            "tier": "$0+",
+            "min_30d_crypto_volume_usd": 0.0,
+            "kraken_fee_per_leg": 0.002,
+            "profitable": 0,
+            "episodes": 574,
+            "share": 0.0
+          },
+          {
+            "tier": "$50K+",
+            "min_30d_crypto_volume_usd": 50000.0,
+            "kraken_fee_per_leg": 0.0016,
+            "profitable": 0,
+            "episodes": 574,
+            "share": 0.0
+          },
+          {
+            "tier": "$100K+",
+            "min_30d_crypto_volume_usd": 100000.0,
+            "kraken_fee_per_leg": 0.0012,
+            "profitable": 0,
+            "episodes": 574,
+            "share": 0.0
+          },
+          {
+            "tier": "$250K+",
+            "min_30d_crypto_volume_usd": 250000.0,
+            "kraken_fee_per_leg": 0.0008,
+            "profitable": 0,
+            "episodes": 574,
+            "share": 0.0
+          },
+          {
+            "tier": "$500K+",
+            "min_30d_crypto_volume_usd": 500000.0,
+            "kraken_fee_per_leg": 0.0004,
+            "profitable": 190,
+            "episodes": 574,
+            "share": 0.331
+          },
+          {
+            "tier": "$1M+",
+            "min_30d_crypto_volume_usd": 1000000.0,
+            "kraken_fee_per_leg": 0.0002,
+            "profitable": 573,
+            "episodes": 574,
+            "share": 0.9983
+          },
+          {
+            "tier": "$10M+",
+            "min_30d_crypto_volume_usd": 10000000.0,
+            "kraken_fee_per_leg": 0.0001,
+            "profitable": 574,
+            "episodes": 574,
+            "share": 1.0
+          },
+          {
+            "tier": "$100M+",
+            "min_30d_crypto_volume_usd": 100000000.0,
+            "kraken_fee_per_leg": 1e-05,
+            "profitable": 574,
+            "episodes": 574,
+            "share": 1.0
+          }
+        ]
+      },
+      "depth": {
+        "episodes": 574,
+        "with_depth": 574,
+        "qty_base": {
+          "n": 574,
+          "median": 703.5,
+          "p90": 2247.0
+        },
+        "qty_usd": {
+          "n": 574,
+          "median": 721.88,
+          "p90": 2872.02
+        },
+        "below_notional": 574
       },
       "by_pair": {
         "EUR/USD": {
@@ -278,9 +476,10 @@
             "skipped_pairs": 0,
             "share": 0.6316
           },
+          "gross_usd": 64700.0,
           "fee_scenarios": {
-            "retail": {
-              "scenario": "retail",
+            "fx_only_account": {
+              "scenario": "fx_only_account",
               "fees_per_leg": {
                 "kraken": 0.002,
                 "dukascopy": 3.5e-05
@@ -294,21 +493,136 @@
               "capped_episodes": 187,
               "capped_net_usd": -387.9
             },
-            "institutional": {
-              "scenario": "institutional",
+            "kraken_1m_crypto": {
+              "scenario": "kraken_1m_crypto",
               "fees_per_leg": {
-                "kraken": 5e-06,
+                "kraken": 0.0002,
+                "dukascopy": 3.5e-05
+              },
+              "episodes": 187,
+              "gross_usd": 64700.0,
+              "costs_usd": 48358.39,
+              "net_usd": 16341.61,
+              "profitable_episodes": 187,
+              "profitable_net_usd": 16341.61,
+              "capped_episodes": 187,
+              "capped_net_usd": 15.29
+            },
+            "kraken_best_tier": {
+              "scenario": "kraken_best_tier",
+              "fees_per_leg": {
+                "kraken": 1e-05,
                 "dukascopy": 5e-06
               },
               "episodes": 187,
               "gross_usd": 64700.0,
-              "costs_usd": 2057.8,
-              "net_usd": 62642.2,
+              "costs_usd": 3086.71,
+              "net_usd": 61613.29,
               "profitable_episodes": 187,
-              "profitable_net_usd": 62642.2,
+              "profitable_net_usd": 61613.29,
               "capped_episodes": 187,
-              "capped_net_usd": 65.68
+              "capped_net_usd": 64.56
             }
+          },
+          "breakeven": {
+            "episodes": 187,
+            "total_fee_pips": {
+              "n": 187,
+              "median": 3.4,
+              "p90": 3.8
+            },
+            "total_fee_pct_of_notional": {
+              "n": 187,
+              "median": 0.030899,
+              "p90": 0.034535
+            },
+            "other_fee_per_leg": 3.5e-05,
+            "kraken_fee_per_leg_pct": {
+              "n": 187,
+              "median": 0.027399,
+              "p90": 0.031035
+            },
+            "tiers": [
+              {
+                "tier": "$0+",
+                "min_30d_crypto_volume_usd": 0.0,
+                "kraken_fee_per_leg": 0.002,
+                "profitable": 0,
+                "episodes": 187,
+                "share": 0.0
+              },
+              {
+                "tier": "$50K+",
+                "min_30d_crypto_volume_usd": 50000.0,
+                "kraken_fee_per_leg": 0.0016,
+                "profitable": 0,
+                "episodes": 187,
+                "share": 0.0
+              },
+              {
+                "tier": "$100K+",
+                "min_30d_crypto_volume_usd": 100000.0,
+                "kraken_fee_per_leg": 0.0012,
+                "profitable": 0,
+                "episodes": 187,
+                "share": 0.0
+              },
+              {
+                "tier": "$250K+",
+                "min_30d_crypto_volume_usd": 250000.0,
+                "kraken_fee_per_leg": 0.0008,
+                "profitable": 0,
+                "episodes": 187,
+                "share": 0.0
+              },
+              {
+                "tier": "$500K+",
+                "min_30d_crypto_volume_usd": 500000.0,
+                "kraken_fee_per_leg": 0.0004,
+                "profitable": 0,
+                "episodes": 187,
+                "share": 0.0
+              },
+              {
+                "tier": "$1M+",
+                "min_30d_crypto_volume_usd": 1000000.0,
+                "kraken_fee_per_leg": 0.0002,
+                "profitable": 187,
+                "episodes": 187,
+                "share": 1.0
+              },
+              {
+                "tier": "$10M+",
+                "min_30d_crypto_volume_usd": 10000000.0,
+                "kraken_fee_per_leg": 0.0001,
+                "profitable": 187,
+                "episodes": 187,
+                "share": 1.0
+              },
+              {
+                "tier": "$100M+",
+                "min_30d_crypto_volume_usd": 100000000.0,
+                "kraken_fee_per_leg": 1e-05,
+                "profitable": 187,
+                "episodes": 187,
+                "share": 1.0
+              }
+            ]
+          },
+          "depth": {
+            "episodes": 187,
+            "with_depth": 187,
+            "qty_base": {
+              "n": 187,
+              "median": 815.0,
+              "p90": 1983.0
+            },
+            "qty_usd": {
+              "n": 187,
+              "median": 897.04,
+              "p90": 2182.21
+            },
+            "below_notional": 187
           }
         },
         "GBP/USD": {
@@ -345,9 +659,10 @@
             "skipped_pairs": 0,
             "share": 0.4831
           },
+          "gross_usd": 85270.0,
           "fee_scenarios": {
-            "retail": {
-              "scenario": "retail",
+            "fx_only_account": {
+              "scenario": "fx_only_account",
               "fees_per_leg": {
                 "kraken": 0.002,
                 "dukascopy": 3.5e-05
@@ -361,21 +676,136 @@
               "capped_episodes": 197,
               "capped_net_usd": -280.56
             },
-            "institutional": {
-              "scenario": "institutional",
+            "kraken_1m_crypto": {
+              "scenario": "kraken_1m_crypto",
               "fees_per_leg": {
-                "kraken": 5e-06,
+                "kraken": 0.0002,
+                "dukascopy": 3.5e-05
+              },
+              "episodes": 197,
+              "gross_usd": 85270.0,
+              "costs_usd": 61153.54,
+              "net_usd": 24116.46,
+              "profitable_episodes": 196,
+              "profitable_net_usd": 24146.91,
+              "capped_episodes": 197,
+              "capped_net_usd": 12.72
+            },
+            "kraken_best_tier": {
+              "scenario": "kraken_best_tier",
+              "fees_per_leg": {
+                "kraken": 1e-05,
                 "dukascopy": 5e-06
               },
               "episodes": 197,
               "gross_usd": 85270.0,
-              "costs_usd": 2602.28,
-              "net_usd": 82667.72,
+              "costs_usd": 3903.42,
+              "net_usd": 81366.58,
               "profitable_episodes": 197,
-              "profitable_net_usd": 82667.72,
+              "profitable_net_usd": 81366.58,
               "capped_episodes": 197,
-              "capped_net_usd": 49.38
+              "capped_net_usd": 48.56
             }
+          },
+          "breakeven": {
+            "episodes": 197,
+            "total_fee_pips": {
+              "n": 197,
+              "median": 4.4,
+              "p90": 4.7
+            },
+            "total_fee_pct_of_notional": {
+              "n": 197,
+              "median": 0.033308,
+              "p90": 0.035584
+            },
+            "other_fee_per_leg": 3.5e-05,
+            "kraken_fee_per_leg_pct": {
+              "n": 197,
+              "median": 0.029808,
+              "p90": 0.032084
+            },
+            "tiers": [
+              {
+                "tier": "$0+",
+                "min_30d_crypto_volume_usd": 0.0,
+                "kraken_fee_per_leg": 0.002,
+                "profitable": 0,
+                "episodes": 197,
+                "share": 0.0
+              },
+              {
+                "tier": "$50K+",
+                "min_30d_crypto_volume_usd": 50000.0,
+                "kraken_fee_per_leg": 0.0016,
+                "profitable": 0,
+                "episodes": 197,
+                "share": 0.0
+              },
+              {
+                "tier": "$100K+",
+                "min_30d_crypto_volume_usd": 100000.0,
+                "kraken_fee_per_leg": 0.0012,
+                "profitable": 0,
+                "episodes": 197,
+                "share": 0.0
+              },
+              {
+                "tier": "$250K+",
+                "min_30d_crypto_volume_usd": 250000.0,
+                "kraken_fee_per_leg": 0.0008,
+                "profitable": 0,
+                "episodes": 197,
+                "share": 0.0
+              },
+              {
+                "tier": "$500K+",
+                "min_30d_crypto_volume_usd": 500000.0,
+                "kraken_fee_per_leg": 0.0004,
+                "profitable": 0,
+                "episodes": 197,
+                "share": 0.0
+              },
+              {
+                "tier": "$1M+",
+                "min_30d_crypto_volume_usd": 1000000.0,
+                "kraken_fee_per_leg": 0.0002,
+                "profitable": 196,
+                "episodes": 197,
+                "share": 0.9949
+              },
+              {
+                "tier": "$10M+",
+                "min_30d_crypto_volume_usd": 10000000.0,
+                "kraken_fee_per_leg": 0.0001,
+                "profitable": 197,
+                "episodes": 197,
+                "share": 1.0
+              },
+              {
+                "tier": "$100M+",
+                "min_30d_crypto_volume_usd": 100000000.0,
+                "kraken_fee_per_leg": 1e-05,
+                "profitable": 197,
+                "episodes": 197,
+                "share": 1.0
+              }
+            ]
+          },
+          "depth": {
+            "episodes": 197,
+            "with_depth": 197,
+            "qty_base": {
+              "n": 197,
+              "median": 228.0,
+              "p90": 2201.0
+            },
+            "qty_usd": {
+              "n": 197,
+              "median": 301.15,
+              "p90": 2907.35
+            },
+            "below_notional": 197
           }
         },
         "USD/CHF": {
@@ -412,9 +842,10 @@
             "skipped_pairs": 0,
             "share": 0.3596
           },
+          "gross_usd": 122207.2,
           "fee_scenarios": {
-            "retail": {
-              "scenario": "retail",
+            "fx_only_account": {
+              "scenario": "fx_only_account",
               "fees_per_leg": {
                 "kraken": 0.002,
                 "dukascopy": 3.5e-05
@@ -428,21 +859,136 @@
               "capped_episodes": 190,
               "capped_net_usd": -448.58
             },
-            "institutional": {
-              "scenario": "institutional",
+            "kraken_1m_crypto": {
+              "scenario": "kraken_1m_crypto",
               "fees_per_leg": {
-                "kraken": 5e-06,
+                "kraken": 0.0002,
+                "dukascopy": 3.5e-05
+              },
+              "episodes": 190,
+              "gross_usd": 122207.2,
+              "costs_usd": 44650.0,
+              "net_usd": 77557.2,
+              "profitable_episodes": 190,
+              "profitable_net_usd": 77557.2,
+              "capped_episodes": 190,
+              "capped_net_usd": 140.5
+            },
+            "kraken_best_tier": {
+              "scenario": "kraken_best_tier",
+              "fees_per_leg": {
+                "kraken": 1e-05,
                 "dukascopy": 5e-06
               },
               "episodes": 190,
               "gross_usd": 122207.2,
-              "costs_usd": 1900.0,
-              "net_usd": 120307.2,
+              "costs_usd": 2850.0,
+              "net_usd": 119357.2,
               "profitable_episodes": 190,
-              "profitable_net_usd": 120307.2,
+              "profitable_net_usd": 119357.2,
               "capped_episodes": 190,
-              "capped_net_usd": 214.14
+              "capped_net_usd": 212.5
             }
+          },
+          "breakeven": {
+            "episodes": 190,
+            "total_fee_pips": {
+              "n": 190,
+              "median": 5.4,
+              "p90": 5.91
+            },
+            "total_fee_pct_of_notional": {
+              "n": 190,
+              "median": 0.064288,
+              "p90": 0.070361
+            },
+            "other_fee_per_leg": 3.5e-05,
+            "kraken_fee_per_leg_pct": {
+              "n": 190,
+              "median": 0.060788,
+              "p90": 0.066861
+            },
+            "tiers": [
+              {
+                "tier": "$0+",
+                "min_30d_crypto_volume_usd": 0.0,
+                "kraken_fee_per_leg": 0.002,
+                "profitable": 0,
+                "episodes": 190,
+                "share": 0.0
+              },
+              {
+                "tier": "$50K+",
+                "min_30d_crypto_volume_usd": 50000.0,
+                "kraken_fee_per_leg": 0.0016,
+                "profitable": 0,
+                "episodes": 190,
+                "share": 0.0
+              },
+              {
+                "tier": "$100K+",
+                "min_30d_crypto_volume_usd": 100000.0,
+                "kraken_fee_per_leg": 0.0012,
+                "profitable": 0,
+                "episodes": 190,
+                "share": 0.0
+              },
+              {
+                "tier": "$250K+",
+                "min_30d_crypto_volume_usd": 250000.0,
+                "kraken_fee_per_leg": 0.0008,
+                "profitable": 0,
+                "episodes": 190,
+                "share": 0.0
+              },
+              {
+                "tier": "$500K+",
+                "min_30d_crypto_volume_usd": 500000.0,
+                "kraken_fee_per_leg": 0.0004,
+                "profitable": 190,
+                "episodes": 190,
+                "share": 1.0
+              },
+              {
+                "tier": "$1M+",
+                "min_30d_crypto_volume_usd": 1000000.0,
+                "kraken_fee_per_leg": 0.0002,
+                "profitable": 190,
+                "episodes": 190,
+                "share": 1.0
+              },
+              {
+                "tier": "$10M+",
+                "min_30d_crypto_volume_usd": 10000000.0,
+                "kraken_fee_per_leg": 0.0001,
+                "profitable": 190,
+                "episodes": 190,
+                "share": 1.0
+              },
+              {
+                "tier": "$100M+",
+                "min_30d_crypto_volume_usd": 100000000.0,
+                "kraken_fee_per_leg": 1e-05,
+                "profitable": 190,
+                "episodes": 190,
+                "share": 1.0
+              }
+            ]
+          },
+          "depth": {
+            "episodes": 190,
+            "with_depth": 190,
+            "qty_base": {
+              "n": 190,
+              "median": 1361.0,
+              "p90": 2958.0
+            },
+            "qty_usd": {
+              "n": 190,
+              "median": 1361.0,
+              "p90": 2958.0
+            },
+            "below_notional": 190
           }
         },
         "USD/JPY": {
@@ -479,9 +1025,10 @@
             "skipped_pairs": 0,
             "share": null
           },
+          "gross_usd": 0,
           "fee_scenarios": {
-            "retail": {
-              "scenario": "retail",
+            "fx_only_account": {
+              "scenario": "fx_only_account",
               "fees_per_leg": {
                 "kraken": 0.002,
                 "dukascopy": 3.5e-05
@@ -495,10 +1042,25 @@
               "capped_episodes": 0,
               "capped_net_usd": 0.0
             },
-            "institutional": {
-              "scenario": "institutional",
+            "kraken_1m_crypto": {
+              "scenario": "kraken_1m_crypto",
               "fees_per_leg": {
-                "kraken": 5e-06,
+                "kraken": 0.0002,
+                "dukascopy": 3.5e-05
+              },
+              "episodes": 0,
+              "gross_usd": 0.0,
+              "costs_usd": 0.0,
+              "net_usd": 0.0,
+              "profitable_episodes": 0,
+              "profitable_net_usd": 0.0,
+              "capped_episodes": 0,
+              "capped_net_usd": 0.0
+            },
+            "kraken_best_tier": {
+              "scenario": "kraken_best_tier",
+              "fees_per_leg": {
+                "kraken": 1e-05,
                 "dukascopy": 5e-06
               },
               "episodes": 0,
@@ -510,12 +1072,115 @@
               "capped_episodes": 0,
               "capped_net_usd": 0.0
             }
+          },
+          "breakeven": {
+            "episodes": 0,
+            "total_fee_pips": {
+              "n": 0,
+              "median": null,
+              "p90": null
+            },
+            "total_fee_pct_of_notional": {
+              "n": 0,
+              "median": null,
+              "p90": null
+            },
+            "other_fee_per_leg": 3.5e-05,
+            "kraken_fee_per_leg_pct": {
+              "n": 0,
+              "median": null,
+              "p90": null
+            },
+            "tiers": [
+              {
+                "tier": "$0+",
+                "min_30d_crypto_volume_usd": 0.0,
+                "kraken_fee_per_leg": 0.002,
+                "profitable": 0,
+                "episodes": 0,
+                "share": null
+              },
+              {
+                "tier": "$50K+",
+                "min_30d_crypto_volume_usd": 50000.0,
+                "kraken_fee_per_leg": 0.0016,
+                "profitable": 0,
+                "episodes": 0,
+                "share": null
+              },
+              {
+                "tier": "$100K+",
+                "min_30d_crypto_volume_usd": 100000.0,
+                "kraken_fee_per_leg": 0.0012,
+                "profitable": 0,
+                "episodes": 0,
+                "share": null
+              },
+              {
+                "tier": "$250K+",
+                "min_30d_crypto_volume_usd": 250000.0,
+                "kraken_fee_per_leg": 0.0008,
+                "profitable": 0,
+                "episodes": 0,
+                "share": null
+              },
+              {
+                "tier": "$500K+",
+                "min_30d_crypto_volume_usd": 500000.0,
+                "kraken_fee_per_leg": 0.0004,
+                "profitable": 0,
+                "episodes": 0,
+                "share": null
+              },
+              {
+                "tier": "$1M+",
+                "min_30d_crypto_volume_usd": 1000000.0,
+                "kraken_fee_per_leg": 0.0002,
+                "profitable": 0,
+                "episodes": 0,
+                "share": null
+              },
+              {
+                "tier": "$10M+",
+                "min_30d_crypto_volume_usd": 10000000.0,
+                "kraken_fee_per_leg": 0.0001,
+                "profitable": 0,
+                "episodes": 0,
+                "share": null
+              },
+              {
+                "tier": "$100M+",
+                "min_30d_crypto_volume_usd": 100000000.0,
+                "kraken_fee_per_leg": 1e-05,
+                "profitable": 0,
+                "episodes": 0,
+                "share": null
+              }
+            ]
+          },
+          "depth": {
+            "episodes": 0,
+            "with_depth": 0,
+            "qty_base": {
+              "n": 0,
+              "median": null,
+              "p90": null
+            },
+            "qty_usd": {
+              "n": 0,
+              "median": null,
+              "p90": null
+            },
+            "below_notional": 0
           }
         }
       }
     },
     "1000": {
       "max_age_ms": 1000,
+      "excluded_pairs": [
+        "USD/JPY"
+      ],
       "crosses": 6076,
       "episodes": 449,
       "size_pips": {
@@ -547,9 +1212,10 @@
         "skipped_pairs": 0,
         "share": 0.7637
       },
+      "gross_usd": 214863.95,
       "fee_scenarios": {
-        "retail": {
-          "scenario": "retail",
+        "fx_only_account": {
+          "scenario": "fx_only_account",
           "fees_per_leg": {
             "kraken": 0.002,
             "dukascopy": 3.5e-05
@@ -563,21 +1229,136 @@
           "capped_episodes": 449,
           "capped_net_usd": -833.32
         },
-        "institutional": {
-          "scenario": "institutional",
+        "kraken_1m_crypto": {
+          "scenario": "kraken_1m_crypto",
           "fees_per_leg": {
-            "kraken": 5e-06,
+            "kraken": 0.0002,
+            "dukascopy": 3.5e-05
+          },
+          "episodes": 449,
+          "gross_usd": 214863.95,
+          "costs_usd": 120720.64,
+          "net_usd": 94143.32,
+          "profitable_episodes": 448,
+          "profitable_net_usd": 94173.77,
+          "capped_episodes": 449,
+          "capped_net_usd": 134.75
+        },
+        "kraken_best_tier": {
+          "scenario": "kraken_best_tier",
+          "fees_per_leg": {
+            "kraken": 1e-05,
             "dukascopy": 5e-06
           },
           "episodes": 449,
           "gross_usd": 214863.95,
-          "costs_usd": 5137.05,
-          "net_usd": 209726.91,
+          "costs_usd": 7705.57,
+          "net_usd": 207158.38,
           "profitable_episodes": 449,
-          "profitable_net_usd": 209726.91,
+          "profitable_net_usd": 207158.38,
           "capped_episodes": 449,
-          "capped_net_usd": 255.76
+          "capped_net_usd": 253.07
         }
+      },
+      "breakeven": {
+        "episodes": 449,
+        "total_fee_pips": {
+          "n": 449,
+          "median": 4.5,
+          "p90": 5.6
+        },
+        "total_fee_pct_of_notional": {
+          "n": 449,
+          "median": 0.034531,
+          "p90": 0.066653
+        },
+        "other_fee_per_leg": 3.5e-05,
+        "kraken_fee_per_leg_pct": {
+          "n": 449,
+          "median": 0.031031,
+          "p90": 0.063153
+        },
+        "tiers": [
+          {
+            "tier": "$0+",
+            "min_30d_crypto_volume_usd": 0.0,
+            "kraken_fee_per_leg": 0.002,
+            "profitable": 0,
+            "episodes": 449,
+            "share": 0.0
+          },
+          {
+            "tier": "$50K+",
+            "min_30d_crypto_volume_usd": 50000.0,
+            "kraken_fee_per_leg": 0.0016,
+            "profitable": 0,
+            "episodes": 449,
+            "share": 0.0
+          },
+          {
+            "tier": "$100K+",
+            "min_30d_crypto_volume_usd": 100000.0,
+            "kraken_fee_per_leg": 0.0012,
+            "profitable": 0,
+            "episodes": 449,
+            "share": 0.0
+          },
+          {
+            "tier": "$250K+",
+            "min_30d_crypto_volume_usd": 250000.0,
+            "kraken_fee_per_leg": 0.0008,
+            "profitable": 0,
+            "episodes": 449,
+            "share": 0.0
+          },
+          {
+            "tier": "$500K+",
+            "min_30d_crypto_volume_usd": 500000.0,
+            "kraken_fee_per_leg": 0.0004,
+            "profitable": 156,
+            "episodes": 449,
+            "share": 0.3474
+          },
+          {
+            "tier": "$1M+",
+            "min_30d_crypto_volume_usd": 1000000.0,
+            "kraken_fee_per_leg": 0.0002,
+            "profitable": 448,
+            "episodes": 449,
+            "share": 0.9978
+          },
+          {
+            "tier": "$10M+",
+            "min_30d_crypto_volume_usd": 10000000.0,
+            "kraken_fee_per_leg": 0.0001,
+            "profitable": 449,
+            "episodes": 449,
+            "share": 1.0
+          },
+          {
+            "tier": "$100M+",
+            "min_30d_crypto_volume_usd": 100000000.0,
+            "kraken_fee_per_leg": 1e-05,
+            "profitable": 449,
+            "episodes": 449,
+            "share": 1.0
+          }
+        ]
+      },
+      "depth": {
+        "episodes": 449,
+        "with_depth": 449,
+        "qty_base": {
+          "n": 449,
+          "median": 477.0,
+          "p90": 2201.0
+        },
+        "qty_usd": {
+          "n": 449,
+          "median": 514.96,
+          "p90": 2829.77
+        },
+        "below_notional": 449
       },
       "by_pair": {
         "EUR/USD": {
@@ -614,9 +1395,10 @@
             "skipped_pairs": 0,
             "share": 0.8333
           },
+          "gross_usd": 46180.0,
           "fee_scenarios": {
-            "retail": {
-              "scenario": "retail",
+            "fx_only_account": {
+              "scenario": "fx_only_account",
               "fees_per_leg": {
                 "kraken": 0.002,
                 "dukascopy": 3.5e-05
@@ -630,21 +1412,136 @@
               "capped_episodes": 133,
               "capped_net_usd": -258.97
             },
-            "institutional": {
-              "scenario": "institutional",
+            "kraken_1m_crypto": {
+              "scenario": "kraken_1m_crypto",
               "fees_per_leg": {
-                "kraken": 5e-06,
+                "kraken": 0.0002,
+                "dukascopy": 3.5e-05
+              },
+              "episodes": 133,
+              "gross_usd": 46180.0,
+              "costs_usd": 34393.7,
+              "net_usd": 11786.3,
+              "profitable_episodes": 133,
+              "profitable_net_usd": 11786.3,
+              "capped_episodes": 133,
+              "capped_net_usd": 9.94
+            },
+            "kraken_best_tier": {
+              "scenario": "kraken_best_tier",
+              "fees_per_leg": {
+                "kraken": 1e-05,
                 "dukascopy": 5e-06
               },
               "episodes": 133,
               "gross_usd": 46180.0,
-              "costs_usd": 1463.56,
-              "net_usd": 44716.44,
+              "costs_usd": 2195.34,
+              "net_usd": 43984.66,
               "profitable_episodes": 133,
-              "profitable_net_usd": 44716.44,
+              "profitable_net_usd": 43984.66,
               "capped_episodes": 133,
-              "capped_net_usd": 43.55
+              "capped_net_usd": 42.81
             }
+          },
+          "breakeven": {
+            "episodes": 133,
+            "total_fee_pips": {
+              "n": 133,
+              "median": 3.5,
+              "p90": 3.8
+            },
+            "total_fee_pct_of_notional": {
+              "n": 133,
+              "median": 0.031803,
+              "p90": 0.034533
+            },
+            "other_fee_per_leg": 3.5e-05,
+            "kraken_fee_per_leg_pct": {
+              "n": 133,
+              "median": 0.028303,
+              "p90": 0.031033
+            },
+            "tiers": [
+              {
+                "tier": "$0+",
+                "min_30d_crypto_volume_usd": 0.0,
+                "kraken_fee_per_leg": 0.002,
+                "profitable": 0,
+                "episodes": 133,
+                "share": 0.0
+              },
+              {
+                "tier": "$50K+",
+                "min_30d_crypto_volume_usd": 50000.0,
+                "kraken_fee_per_leg": 0.0016,
+                "profitable": 0,
+                "episodes": 133,
+                "share": 0.0
+              },
+              {
+                "tier": "$100K+",
+                "min_30d_crypto_volume_usd": 100000.0,
+                "kraken_fee_per_leg": 0.0012,
+                "profitable": 0,
+                "episodes": 133,
+                "share": 0.0
+              },
+              {
+                "tier": "$250K+",
+                "min_30d_crypto_volume_usd": 250000.0,
+                "kraken_fee_per_leg": 0.0008,
+                "profitable": 0,
+                "episodes": 133,
+                "share": 0.0
+              },
+              {
+                "tier": "$500K+",
+                "min_30d_crypto_volume_usd": 500000.0,
+                "kraken_fee_per_leg": 0.0004,
+                "profitable": 0,
+                "episodes": 133,
+                "share": 0.0
+              },
+              {
+                "tier": "$1M+",
+                "min_30d_crypto_volume_usd": 1000000.0,
+                "kraken_fee_per_leg": 0.0002,
+                "profitable": 133,
+                "episodes": 133,
+                "share": 1.0
+              },
+              {
+                "tier": "$10M+",
+                "min_30d_crypto_volume_usd": 10000000.0,
+                "kraken_fee_per_leg": 0.0001,
+                "profitable": 133,
+                "episodes": 133,
+                "share": 1.0
+              },
+              {
+                "tier": "$100M+",
+                "min_30d_crypto_volume_usd": 100000000.0,
+                "kraken_fee_per_leg": 1e-05,
+                "profitable": 133,
+                "episodes": 133,
+                "share": 1.0
+              }
+            ]
+          },
+          "depth": {
+            "episodes": 133,
+            "with_depth": 133,
+            "qty_base": {
+              "n": 133,
+              "median": 665.0,
+              "p90": 1879.2
+            },
+            "qty_usd": {
+              "n": 133,
+              "median": 731.78,
+              "p90": 2067.91
+            },
+            "below_notional": 133
           }
         },
         "GBP/USD": {
@@ -681,9 +1578,10 @@
             "skipped_pairs": 0,
             "share": 0.7079
           },
+          "gross_usd": 69430.0,
           "fee_scenarios": {
-            "retail": {
-              "scenario": "retail",
+            "fx_only_account": {
+              "scenario": "fx_only_account",
               "fees_per_leg": {
                 "kraken": 0.002,
                 "dukascopy": 3.5e-05
@@ -697,21 +1595,136 @@
               "capped_episodes": 160,
               "capped_net_usd": -218.08
             },
-            "institutional": {
-              "scenario": "institutional",
+            "kraken_1m_crypto": {
+              "scenario": "kraken_1m_crypto",
               "fees_per_leg": {
-                "kraken": 5e-06,
+                "kraken": 0.0002,
+                "dukascopy": 3.5e-05
+              },
+              "episodes": 160,
+              "gross_usd": 69430.0,
+              "costs_usd": 49666.93,
+              "net_usd": 19763.07,
+              "profitable_episodes": 159,
+              "profitable_net_usd": 19793.52,
+              "capped_episodes": 160,
+              "capped_net_usd": 9.09
+            },
+            "kraken_best_tier": {
+              "scenario": "kraken_best_tier",
+              "fees_per_leg": {
+                "kraken": 1e-05,
                 "dukascopy": 5e-06
               },
               "episodes": 160,
               "gross_usd": 69430.0,
-              "costs_usd": 2113.49,
-              "net_usd": 67316.51,
+              "costs_usd": 3170.23,
+              "net_usd": 66259.77,
               "profitable_episodes": 160,
-              "profitable_net_usd": 67316.51,
+              "profitable_net_usd": 66259.77,
               "capped_episodes": 160,
-              "capped_net_usd": 37.49
+              "capped_net_usd": 36.86
             }
+          },
+          "breakeven": {
+            "episodes": 160,
+            "total_fee_pips": {
+              "n": 160,
+              "median": 4.4,
+              "p90": 4.8
+            },
+            "total_fee_pct_of_notional": {
+              "n": 160,
+              "median": 0.03331,
+              "p90": 0.03634
+            },
+            "other_fee_per_leg": 3.5e-05,
+            "kraken_fee_per_leg_pct": {
+              "n": 160,
+              "median": 0.02981,
+              "p90": 0.03284
+            },
+            "tiers": [
+              {
+                "tier": "$0+",
+                "min_30d_crypto_volume_usd": 0.0,
+                "kraken_fee_per_leg": 0.002,
+                "profitable": 0,
+                "episodes": 160,
+                "share": 0.0
+              },
+              {
+                "tier": "$50K+",
+                "min_30d_crypto_volume_usd": 50000.0,
+                "kraken_fee_per_leg": 0.0016,
+                "profitable": 0,
+                "episodes": 160,
+                "share": 0.0
+              },
+              {
+                "tier": "$100K+",
+                "min_30d_crypto_volume_usd": 100000.0,
+                "kraken_fee_per_leg": 0.0012,
+                "profitable": 0,
+                "episodes": 160,
+                "share": 0.0
+              },
+              {
+                "tier": "$250K+",
+                "min_30d_crypto_volume_usd": 250000.0,
+                "kraken_fee_per_leg": 0.0008,
+                "profitable": 0,
+                "episodes": 160,
+                "share": 0.0
+              },
+              {
+                "tier": "$500K+",
+                "min_30d_crypto_volume_usd": 500000.0,
+                "kraken_fee_per_leg": 0.0004,
+                "profitable": 0,
+                "episodes": 160,
+                "share": 0.0
+              },
+              {
+                "tier": "$1M+",
+                "min_30d_crypto_volume_usd": 1000000.0,
+                "kraken_fee_per_leg": 0.0002,
+                "profitable": 159,
+                "episodes": 160,
+                "share": 0.9938
+              },
+              {
+                "tier": "$10M+",
+                "min_30d_crypto_volume_usd": 10000000.0,
+                "kraken_fee_per_leg": 0.0001,
+                "profitable": 160,
+                "episodes": 160,
+                "share": 1.0
+              },
+              {
+                "tier": "$100M+",
+                "min_30d_crypto_volume_usd": 100000000.0,
+                "kraken_fee_per_leg": 1e-05,
+                "profitable": 160,
+                "episodes": 160,
+                "share": 1.0
+              }
+            ]
+          },
+          "depth": {
+            "episodes": 160,
+            "with_depth": 160,
+            "qty_base": {
+              "n": 160,
+              "median": 230.5,
+              "p90": 2201.0
+            },
+            "qty_usd": {
+              "n": 160,
+              "median": 304.47,
+              "p90": 2907.15
+            },
+            "below_notional": 160
           }
         },
         "USD/CHF": {
@@ -748,9 +1761,10 @@
             "skipped_pairs": 0,
             "share": 0.7303
           },
+          "gross_usd": 99253.95,
           "fee_scenarios": {
-            "retail": {
-              "scenario": "retail",
+            "fx_only_account": {
+              "scenario": "fx_only_account",
               "fees_per_leg": {
                 "kraken": 0.002,
                 "dukascopy": 3.5e-05
@@ -764,21 +1778,136 @@
               "capped_episodes": 156,
               "capped_net_usd": -356.28
             },
-            "institutional": {
-              "scenario": "institutional",
+            "kraken_1m_crypto": {
+              "scenario": "kraken_1m_crypto",
               "fees_per_leg": {
-                "kraken": 5e-06,
+                "kraken": 0.0002,
+                "dukascopy": 3.5e-05
+              },
+              "episodes": 156,
+              "gross_usd": 99253.95,
+              "costs_usd": 36660.0,
+              "net_usd": 62593.95,
+              "profitable_episodes": 156,
+              "profitable_net_usd": 62593.95,
+              "capped_episodes": 156,
+              "capped_net_usd": 115.72
+            },
+            "kraken_best_tier": {
+              "scenario": "kraken_best_tier",
+              "fees_per_leg": {
+                "kraken": 1e-05,
                 "dukascopy": 5e-06
               },
               "episodes": 156,
               "gross_usd": 99253.95,
-              "costs_usd": 1560.0,
-              "net_usd": 97693.95,
+              "costs_usd": 2340.0,
+              "net_usd": 96913.95,
               "profitable_episodes": 156,
-              "profitable_net_usd": 97693.95,
+              "profitable_net_usd": 96913.95,
               "capped_episodes": 156,
-              "capped_net_usd": 174.72
+              "capped_net_usd": 173.41
             }
+          },
+          "breakeven": {
+            "episodes": 156,
+            "total_fee_pips": {
+              "n": 156,
+              "median": 5.4,
+              "p90": 5.85
+            },
+            "total_fee_pct_of_notional": {
+              "n": 156,
+              "median": 0.064272,
+              "p90": 0.069636
+            },
+            "other_fee_per_leg": 3.5e-05,
+            "kraken_fee_per_leg_pct": {
+              "n": 156,
+              "median": 0.060772,
+              "p90": 0.066136
+            },
+            "tiers": [
+              {
+                "tier": "$0+",
+                "min_30d_crypto_volume_usd": 0.0,
+                "kraken_fee_per_leg": 0.002,
+                "profitable": 0,
+                "episodes": 156,
+                "share": 0.0
+              },
+              {
+                "tier": "$50K+",
+                "min_30d_crypto_volume_usd": 50000.0,
+                "kraken_fee_per_leg": 0.0016,
+                "profitable": 0,
+                "episodes": 156,
+                "share": 0.0
+              },
+              {
+                "tier": "$100K+",
+                "min_30d_crypto_volume_usd": 100000.0,
+                "kraken_fee_per_leg": 0.0012,
+                "profitable": 0,
+                "episodes": 156,
+                "share": 0.0
+              },
+              {
+                "tier": "$250K+",
+                "min_30d_crypto_volume_usd": 250000.0,
+                "kraken_fee_per_leg": 0.0008,
+                "profitable": 0,
+                "episodes": 156,
+                "share": 0.0
+              },
+              {
+                "tier": "$500K+",
+                "min_30d_crypto_volume_usd": 500000.0,
+                "kraken_fee_per_leg": 0.0004,
+                "profitable": 156,
+                "episodes": 156,
+                "share": 1.0
+              },
+              {
+                "tier": "$1M+",
+                "min_30d_crypto_volume_usd": 1000000.0,
+                "kraken_fee_per_leg": 0.0002,
+                "profitable": 156,
+                "episodes": 156,
+                "share": 1.0
+              },
+              {
+                "tier": "$10M+",
+                "min_30d_crypto_volume_usd": 10000000.0,
+                "kraken_fee_per_leg": 0.0001,
+                "profitable": 156,
+                "episodes": 156,
+                "share": 1.0
+              },
+              {
+                "tier": "$100M+",
+                "min_30d_crypto_volume_usd": 100000000.0,
+                "kraken_fee_per_leg": 1e-05,
+                "profitable": 156,
+                "episodes": 156,
+                "share": 1.0
+              }
+            ]
+          },
+          "depth": {
+            "episodes": 156,
+            "with_depth": 156,
+            "qty_base": {
+              "n": 156,
+              "median": 1045.0,
+              "p90": 2958.0
+            },
+            "qty_usd": {
+              "n": 156,
+              "median": 1045.0,
+              "p90": 2958.0
+            },
+            "below_notional": 156
           }
         },
         "USD/JPY": {
@@ -815,9 +1944,10 @@
             "skipped_pairs": 0,
             "share": null
           },
+          "gross_usd": 0,
           "fee_scenarios": {
-            "retail": {
-              "scenario": "retail",
+            "fx_only_account": {
+              "scenario": "fx_only_account",
               "fees_per_leg": {
                 "kraken": 0.002,
                 "dukascopy": 3.5e-05
@@ -831,10 +1961,25 @@
               "capped_episodes": 0,
               "capped_net_usd": 0.0
             },
-            "institutional": {
-              "scenario": "institutional",
+            "kraken_1m_crypto": {
+              "scenario": "kraken_1m_crypto",
               "fees_per_leg": {
-                "kraken": 5e-06,
+                "kraken": 0.0002,
+                "dukascopy": 3.5e-05
+              },
+              "episodes": 0,
+              "gross_usd": 0.0,
+              "costs_usd": 0.0,
+              "net_usd": 0.0,
+              "profitable_episodes": 0,
+              "profitable_net_usd": 0.0,
+              "capped_episodes": 0,
+              "capped_net_usd": 0.0
+            },
+            "kraken_best_tier": {
+              "scenario": "kraken_best_tier",
+              "fees_per_leg": {
+                "kraken": 1e-05,
                 "dukascopy": 5e-06
               },
               "episodes": 0,
@@ -846,12 +1991,115 @@
               "capped_episodes": 0,
               "capped_net_usd": 0.0
             }
+          },
+          "breakeven": {
+            "episodes": 0,
+            "total_fee_pips": {
+              "n": 0,
+              "median": null,
+              "p90": null
+            },
+            "total_fee_pct_of_notional": {
+              "n": 0,
+              "median": null,
+              "p90": null
+            },
+            "other_fee_per_leg": 3.5e-05,
+            "kraken_fee_per_leg_pct": {
+              "n": 0,
+              "median": null,
+              "p90": null
+            },
+            "tiers": [
+              {
+                "tier": "$0+",
+                "min_30d_crypto_volume_usd": 0.0,
+                "kraken_fee_per_leg": 0.002,
+                "profitable": 0,
+                "episodes": 0,
+                "share": null
+              },
+              {
+                "tier": "$50K+",
+                "min_30d_crypto_volume_usd": 50000.0,
+                "kraken_fee_per_leg": 0.0016,
+                "profitable": 0,
+                "episodes": 0,
+                "share": null
+              },
+              {
+                "tier": "$100K+",
+                "min_30d_crypto_volume_usd": 100000.0,
+                "kraken_fee_per_leg": 0.0012,
+                "profitable": 0,
+                "episodes": 0,
+                "share": null
+              },
+              {
+                "tier": "$250K+",
+                "min_30d_crypto_volume_usd": 250000.0,
+                "kraken_fee_per_leg": 0.0008,
+                "profitable": 0,
+                "episodes": 0,
+                "share": null
+              },
+              {
+                "tier": "$500K+",
+                "min_30d_crypto_volume_usd": 500000.0,
+                "kraken_fee_per_leg": 0.0004,
+                "profitable": 0,
+                "episodes": 0,
+                "share": null
+              },
+              {
+                "tier": "$1M+",
+                "min_30d_crypto_volume_usd": 1000000.0,
+                "kraken_fee_per_leg": 0.0002,
+                "profitable": 0,
+                "episodes": 0,
+                "share": null
+              },
+              {
+                "tier": "$10M+",
+                "min_30d_crypto_volume_usd": 10000000.0,
+                "kraken_fee_per_leg": 0.0001,
+                "profitable": 0,
+                "episodes": 0,
+                "share": null
+              },
+              {
+                "tier": "$100M+",
+                "min_30d_crypto_volume_usd": 100000000.0,
+                "kraken_fee_per_leg": 1e-05,
+                "profitable": 0,
+                "episodes": 0,
+                "share": null
+              }
+            ]
+          },
+          "depth": {
+            "episodes": 0,
+            "with_depth": 0,
+            "qty_base": {
+              "n": 0,
+              "median": null,
+              "p90": null
+            },
+            "qty_usd": {
+              "n": 0,
+              "median": null,
+              "p90": null
+            },
+            "below_notional": 0
           }
         }
       }
     },
     "3000": {
       "max_age_ms": 3000,
+      "excluded_pairs": [
+        "USD/JPY"
+      ],
       "crosses": 8796,
       "episodes": 202,
       "size_pips": {
@@ -883,9 +2131,10 @@
         "skipped_pairs": 0,
         "share": 0.887
       },
+      "gross_usd": 99224.05,
       "fee_scenarios": {
-        "retail": {
-          "scenario": "retail",
+        "fx_only_account": {
+          "scenario": "fx_only_account",
           "fees_per_leg": {
             "kraken": 0.002,
             "dukascopy": 3.5e-05
@@ -899,21 +2148,136 @@
           "capped_episodes": 202,
           "capped_net_usd": -317.29
         },
-        "institutional": {
-          "scenario": "institutional",
+        "kraken_1m_crypto": {
+          "scenario": "kraken_1m_crypto",
           "fees_per_leg": {
-            "kraken": 5e-06,
+            "kraken": 0.0002,
+            "dukascopy": 3.5e-05
+          },
+          "episodes": 202,
+          "gross_usd": 99224.05,
+          "costs_usd": 53891.54,
+          "net_usd": 45332.51,
+          "profitable_episodes": 202,
+          "profitable_net_usd": 45332.51,
+          "capped_episodes": 202,
+          "capped_net_usd": 64.92
+        },
+        "kraken_best_tier": {
+          "scenario": "kraken_best_tier",
+          "fees_per_leg": {
+            "kraken": 1e-05,
             "dukascopy": 5e-06
           },
           "episodes": 202,
           "gross_usd": 99224.05,
-          "costs_usd": 2293.26,
-          "net_usd": 96930.79,
+          "costs_usd": 3439.89,
+          "net_usd": 95784.16,
           "profitable_episodes": 202,
-          "profitable_net_usd": 96930.79,
+          "profitable_net_usd": 95784.16,
           "capped_episodes": 202,
-          "capped_net_usd": 112.7
+          "capped_net_usd": 111.63
         }
+      },
+      "breakeven": {
+        "episodes": 202,
+        "total_fee_pips": {
+          "n": 202,
+          "median": 4.6,
+          "p90": 5.6
+        },
+        "total_fee_pct_of_notional": {
+          "n": 202,
+          "median": 0.035135,
+          "p90": 0.066668
+        },
+        "other_fee_per_leg": 3.5e-05,
+        "kraken_fee_per_leg_pct": {
+          "n": 202,
+          "median": 0.031635,
+          "p90": 0.063168
+        },
+        "tiers": [
+          {
+            "tier": "$0+",
+            "min_30d_crypto_volume_usd": 0.0,
+            "kraken_fee_per_leg": 0.002,
+            "profitable": 0,
+            "episodes": 202,
+            "share": 0.0
+          },
+          {
+            "tier": "$50K+",
+            "min_30d_crypto_volume_usd": 50000.0,
+            "kraken_fee_per_leg": 0.0016,
+            "profitable": 0,
+            "episodes": 202,
+            "share": 0.0
+          },
+          {
+            "tier": "$100K+",
+            "min_30d_crypto_volume_usd": 100000.0,
+            "kraken_fee_per_leg": 0.0012,
+            "profitable": 0,
+            "episodes": 202,
+            "share": 0.0
+          },
+          {
+            "tier": "$250K+",
+            "min_30d_crypto_volume_usd": 250000.0,
+            "kraken_fee_per_leg": 0.0008,
+            "profitable": 0,
+            "episodes": 202,
+            "share": 0.0
+          },
+          {
+            "tier": "$500K+",
+            "min_30d_crypto_volume_usd": 500000.0,
+            "kraken_fee_per_leg": 0.0004,
+            "profitable": 77,
+            "episodes": 202,
+            "share": 0.3812
+          },
+          {
+            "tier": "$1M+",
+            "min_30d_crypto_volume_usd": 1000000.0,
+            "kraken_fee_per_leg": 0.0002,
+            "profitable": 202,
+            "episodes": 202,
+            "share": 1.0
+          },
+          {
+            "tier": "$10M+",
+            "min_30d_crypto_volume_usd": 10000000.0,
+            "kraken_fee_per_leg": 0.0001,
+            "profitable": 202,
+            "episodes": 202,
+            "share": 1.0
+          },
+          {
+            "tier": "$100M+",
+            "min_30d_crypto_volume_usd": 100000000.0,
+            "kraken_fee_per_leg": 1e-05,
+            "profitable": 202,
+            "episodes": 202,
+            "share": 1.0
+          }
+        ]
+      },
+      "depth": {
+        "episodes": 202,
+        "with_depth": 202,
+        "qty_base": {
+          "n": 202,
+          "median": 543.5,
+          "p90": 2126.7
+        },
+        "qty_usd": {
+          "n": 202,
+          "median": 629.73,
+          "p90": 2210.57
+        },
+        "below_notional": 202
       },
       "by_pair": {
         "EUR/USD": {
@@ -950,9 +2314,10 @@
             "skipped_pairs": 0,
             "share": 0.9035
           },
+          "gross_usd": 20320.0,
           "fee_scenarios": {
-            "retail": {
-              "scenario": "retail",
+            "fx_only_account": {
+              "scenario": "fx_only_account",
               "fees_per_leg": {
                 "kraken": 0.002,
                 "dukascopy": 3.5e-05
@@ -966,21 +2331,136 @@
               "capped_episodes": 58,
               "capped_net_usd": -84.9
             },
-            "institutional": {
-              "scenario": "institutional",
+            "kraken_1m_crypto": {
+              "scenario": "kraken_1m_crypto",
               "fees_per_leg": {
-                "kraken": 5e-06,
+                "kraken": 0.0002,
+                "dukascopy": 3.5e-05
+              },
+              "episodes": 58,
+              "gross_usd": 20320.0,
+              "costs_usd": 14998.4,
+              "net_usd": 5321.6,
+              "profitable_episodes": 58,
+              "profitable_net_usd": 5321.6,
+              "capped_episodes": 58,
+              "capped_net_usd": 3.87
+            },
+            "kraken_best_tier": {
+              "scenario": "kraken_best_tier",
+              "fees_per_leg": {
+                "kraken": 1e-05,
                 "dukascopy": 5e-06
               },
               "episodes": 58,
               "gross_usd": 20320.0,
-              "costs_usd": 638.23,
-              "net_usd": 19681.77,
+              "costs_usd": 957.34,
+              "net_usd": 19362.66,
               "profitable_episodes": 58,
-              "profitable_net_usd": 19681.77,
+              "profitable_net_usd": 19362.66,
               "capped_episodes": 58,
-              "capped_net_usd": 14.97
+              "capped_net_usd": 14.72
             }
+          },
+          "breakeven": {
+            "episodes": 58,
+            "total_fee_pips": {
+              "n": 58,
+              "median": 3.5,
+              "p90": 3.8
+            },
+            "total_fee_pct_of_notional": {
+              "n": 58,
+              "median": 0.031804,
+              "p90": 0.034538
+            },
+            "other_fee_per_leg": 3.5e-05,
+            "kraken_fee_per_leg_pct": {
+              "n": 58,
+              "median": 0.028304,
+              "p90": 0.031038
+            },
+            "tiers": [
+              {
+                "tier": "$0+",
+                "min_30d_crypto_volume_usd": 0.0,
+                "kraken_fee_per_leg": 0.002,
+                "profitable": 0,
+                "episodes": 58,
+                "share": 0.0
+              },
+              {
+                "tier": "$50K+",
+                "min_30d_crypto_volume_usd": 50000.0,
+                "kraken_fee_per_leg": 0.0016,
+                "profitable": 0,
+                "episodes": 58,
+                "share": 0.0
+              },
+              {
+                "tier": "$100K+",
+                "min_30d_crypto_volume_usd": 100000.0,
+                "kraken_fee_per_leg": 0.0012,
+                "profitable": 0,
+                "episodes": 58,
+                "share": 0.0
+              },
+              {
+                "tier": "$250K+",
+                "min_30d_crypto_volume_usd": 250000.0,
+                "kraken_fee_per_leg": 0.0008,
+                "profitable": 0,
+                "episodes": 58,
+                "share": 0.0
+              },
+              {
+                "tier": "$500K+",
+                "min_30d_crypto_volume_usd": 500000.0,
+                "kraken_fee_per_leg": 0.0004,
+                "profitable": 0,
+                "episodes": 58,
+                "share": 0.0
+              },
+              {
+                "tier": "$1M+",
+                "min_30d_crypto_volume_usd": 1000000.0,
+                "kraken_fee_per_leg": 0.0002,
+                "profitable": 58,
+                "episodes": 58,
+                "share": 1.0
+              },
+              {
+                "tier": "$10M+",
+                "min_30d_crypto_volume_usd": 10000000.0,
+                "kraken_fee_per_leg": 0.0001,
+                "profitable": 58,
+                "episodes": 58,
+                "share": 1.0
+              },
+              {
+                "tier": "$100M+",
+                "min_30d_crypto_volume_usd": 100000000.0,
+                "kraken_fee_per_leg": 1e-05,
+                "profitable": 58,
+                "episodes": 58,
+                "share": 1.0
+              }
+            ]
+          },
+          "depth": {
+            "episodes": 58,
+            "with_depth": 58,
+            "qty_base": {
+              "n": 58,
+              "median": 711.5,
+              "p90": 1779.4
+            },
+            "qty_usd": {
+              "n": 58,
+              "median": 782.94,
+              "p90": 1958.01
+            },
+            "below_notional": 58
           }
         },
         "GBP/USD": {
@@ -1017,9 +2497,10 @@
             "skipped_pairs": 0,
             "share": 0.8652
           },
+          "gross_usd": 29480.0,
           "fee_scenarios": {
-            "retail": {
-              "scenario": "retail",
+            "fx_only_account": {
+              "scenario": "fx_only_account",
               "fees_per_leg": {
                 "kraken": 0.002,
                 "dukascopy": 3.5e-05
@@ -1033,21 +2514,136 @@
               "capped_episodes": 67,
               "capped_net_usd": -51.14
             },
-            "institutional": {
-              "scenario": "institutional",
+            "kraken_1m_crypto": {
+              "scenario": "kraken_1m_crypto",
               "fees_per_leg": {
-                "kraken": 5e-06,
+                "kraken": 0.0002,
+                "dukascopy": 3.5e-05
+              },
+              "episodes": 67,
+              "gross_usd": 29480.0,
+              "costs_usd": 20798.14,
+              "net_usd": 8681.86,
+              "profitable_episodes": 67,
+              "profitable_net_usd": 8681.86,
+              "capped_episodes": 67,
+              "capped_net_usd": 2.57
+            },
+            "kraken_best_tier": {
+              "scenario": "kraken_best_tier",
+              "fees_per_leg": {
+                "kraken": 1e-05,
                 "dukascopy": 5e-06
               },
               "episodes": 67,
               "gross_usd": 29480.0,
-              "costs_usd": 885.03,
-              "net_usd": 28594.97,
+              "costs_usd": 1327.54,
+              "net_usd": 28152.46,
               "profitable_episodes": 67,
-              "profitable_net_usd": 28594.97,
+              "profitable_net_usd": 28152.46,
               "capped_episodes": 67,
-              "capped_net_usd": 9.28
+              "capped_net_usd": 9.13
             }
+          },
+          "breakeven": {
+            "episodes": 67,
+            "total_fee_pips": {
+              "n": 67,
+              "median": 4.4,
+              "p90": 4.8
+            },
+            "total_fee_pct_of_notional": {
+              "n": 67,
+              "median": 0.033312,
+              "p90": 0.036341
+            },
+            "other_fee_per_leg": 3.5e-05,
+            "kraken_fee_per_leg_pct": {
+              "n": 67,
+              "median": 0.029812,
+              "p90": 0.032841
+            },
+            "tiers": [
+              {
+                "tier": "$0+",
+                "min_30d_crypto_volume_usd": 0.0,
+                "kraken_fee_per_leg": 0.002,
+                "profitable": 0,
+                "episodes": 67,
+                "share": 0.0
+              },
+              {
+                "tier": "$50K+",
+                "min_30d_crypto_volume_usd": 50000.0,
+                "kraken_fee_per_leg": 0.0016,
+                "profitable": 0,
+                "episodes": 67,
+                "share": 0.0
+              },
+              {
+                "tier": "$100K+",
+                "min_30d_crypto_volume_usd": 100000.0,
+                "kraken_fee_per_leg": 0.0012,
+                "profitable": 0,
+                "episodes": 67,
+                "share": 0.0
+              },
+              {
+                "tier": "$250K+",
+                "min_30d_crypto_volume_usd": 250000.0,
+                "kraken_fee_per_leg": 0.0008,
+                "profitable": 0,
+                "episodes": 67,
+                "share": 0.0
+              },
+              {
+                "tier": "$500K+",
+                "min_30d_crypto_volume_usd": 500000.0,
+                "kraken_fee_per_leg": 0.0004,
+                "profitable": 0,
+                "episodes": 67,
+                "share": 0.0
+              },
+              {
+                "tier": "$1M+",
+                "min_30d_crypto_volume_usd": 1000000.0,
+                "kraken_fee_per_leg": 0.0002,
+                "profitable": 67,
+                "episodes": 67,
+                "share": 1.0
+              },
+              {
+                "tier": "$10M+",
+                "min_30d_crypto_volume_usd": 10000000.0,
+                "kraken_fee_per_leg": 0.0001,
+                "profitable": 67,
+                "episodes": 67,
+                "share": 1.0
+              },
+              {
+                "tier": "$100M+",
+                "min_30d_crypto_volume_usd": 100000000.0,
+                "kraken_fee_per_leg": 1e-05,
+                "profitable": 67,
+                "episodes": 67,
+                "share": 1.0
+              }
+            ]
+          },
+          "depth": {
+            "episodes": 67,
+            "with_depth": 67,
+            "qty_base": {
+              "n": 67,
+              "median": 210.0,
+              "p90": 755.0
+            },
+            "qty_usd": {
+              "n": 67,
+              "median": 277.37,
+              "p90": 997.25
+            },
+            "below_notional": 67
           }
         },
         "USD/CHF": {
@@ -1084,9 +2680,10 @@
             "skipped_pairs": 0,
             "share": 0.8876
           },
+          "gross_usd": 49424.05,
           "fee_scenarios": {
-            "retail": {
-              "scenario": "retail",
+            "fx_only_account": {
+              "scenario": "fx_only_account",
               "fees_per_leg": {
                 "kraken": 0.002,
                 "dukascopy": 3.5e-05
@@ -1100,21 +2697,136 @@
               "capped_episodes": 77,
               "capped_net_usd": -181.25
             },
-            "institutional": {
-              "scenario": "institutional",
+            "kraken_1m_crypto": {
+              "scenario": "kraken_1m_crypto",
               "fees_per_leg": {
-                "kraken": 5e-06,
+                "kraken": 0.0002,
+                "dukascopy": 3.5e-05
+              },
+              "episodes": 77,
+              "gross_usd": 49424.05,
+              "costs_usd": 18095.0,
+              "net_usd": 31329.05,
+              "profitable_episodes": 77,
+              "profitable_net_usd": 31329.05,
+              "capped_episodes": 77,
+              "capped_net_usd": 58.48
+            },
+            "kraken_best_tier": {
+              "scenario": "kraken_best_tier",
+              "fees_per_leg": {
+                "kraken": 1e-05,
                 "dukascopy": 5e-06
               },
               "episodes": 77,
               "gross_usd": 49424.05,
-              "costs_usd": 770.0,
-              "net_usd": 48654.05,
+              "costs_usd": 1155.0,
+              "net_usd": 48269.05,
               "profitable_episodes": 77,
-              "profitable_net_usd": 48654.05,
+              "profitable_net_usd": 48269.05,
               "capped_episodes": 77,
-              "capped_net_usd": 88.44
+              "capped_net_usd": 87.78
             }
+          },
+          "breakeven": {
+            "episodes": 77,
+            "total_fee_pips": {
+              "n": 77,
+              "median": 5.4,
+              "p90": 5.9
+            },
+            "total_fee_pct_of_notional": {
+              "n": 77,
+              "median": 0.064288,
+              "p90": 0.070226
+            },
+            "other_fee_per_leg": 3.5e-05,
+            "kraken_fee_per_leg_pct": {
+              "n": 77,
+              "median": 0.060788,
+              "p90": 0.066726
+            },
+            "tiers": [
+              {
+                "tier": "$0+",
+                "min_30d_crypto_volume_usd": 0.0,
+                "kraken_fee_per_leg": 0.002,
+                "profitable": 0,
+                "episodes": 77,
+                "share": 0.0
+              },
+              {
+                "tier": "$50K+",
+                "min_30d_crypto_volume_usd": 50000.0,
+                "kraken_fee_per_leg": 0.0016,
+                "profitable": 0,
+                "episodes": 77,
+                "share": 0.0
+              },
+              {
+                "tier": "$100K+",
+                "min_30d_crypto_volume_usd": 100000.0,
+                "kraken_fee_per_leg": 0.0012,
+                "profitable": 0,
+                "episodes": 77,
+                "share": 0.0
+              },
+              {
+                "tier": "$250K+",
+                "min_30d_crypto_volume_usd": 250000.0,
+                "kraken_fee_per_leg": 0.0008,
+                "profitable": 0,
+                "episodes": 77,
+                "share": 0.0
+              },
+              {
+                "tier": "$500K+",
+                "min_30d_crypto_volume_usd": 500000.0,
+                "kraken_fee_per_leg": 0.0004,
+                "profitable": 77,
+                "episodes": 77,
+                "share": 1.0
+              },
+              {
+                "tier": "$1M+",
+                "min_30d_crypto_volume_usd": 1000000.0,
+                "kraken_fee_per_leg": 0.0002,
+                "profitable": 77,
+                "episodes": 77,
+                "share": 1.0
+              },
+              {
+                "tier": "$10M+",
+                "min_30d_crypto_volume_usd": 10000000.0,
+                "kraken_fee_per_leg": 0.0001,
+                "profitable": 77,
+                "episodes": 77,
+                "share": 1.0
+              },
+              {
+                "tier": "$100M+",
+                "min_30d_crypto_volume_usd": 100000000.0,
+                "kraken_fee_per_leg": 1e-05,
+                "profitable": 77,
+                "episodes": 77,
+                "share": 1.0
+              }
+            ]
+          },
+          "depth": {
+            "episodes": 77,
+            "with_depth": 77,
+            "qty_base": {
+              "n": 77,
+              "median": 1059.0,
+              "p90": 3002.4
+            },
+            "qty_usd": {
+              "n": 77,
+              "median": 1059.0,
+              "p90": 3002.4
+            },
+            "below_notional": 77
           }
         },
         "USD/JPY": {
@@ -1151,9 +2863,10 @@
             "skipped_pairs": 0,
             "share": null
           },
+          "gross_usd": 0,
           "fee_scenarios": {
-            "retail": {
-              "scenario": "retail",
+            "fx_only_account": {
+              "scenario": "fx_only_account",
               "fees_per_leg": {
                 "kraken": 0.002,
                 "dukascopy": 3.5e-05
@@ -1167,10 +2880,25 @@
               "capped_episodes": 0,
               "capped_net_usd": 0.0
             },
-            "institutional": {
-              "scenario": "institutional",
+            "kraken_1m_crypto": {
+              "scenario": "kraken_1m_crypto",
               "fees_per_leg": {
-                "kraken": 5e-06,
+                "kraken": 0.0002,
+                "dukascopy": 3.5e-05
+              },
+              "episodes": 0,
+              "gross_usd": 0.0,
+              "costs_usd": 0.0,
+              "net_usd": 0.0,
+              "profitable_episodes": 0,
+              "profitable_net_usd": 0.0,
+              "capped_episodes": 0,
+              "capped_net_usd": 0.0
+            },
+            "kraken_best_tier": {
+              "scenario": "kraken_best_tier",
+              "fees_per_leg": {
+                "kraken": 1e-05,
                 "dukascopy": 5e-06
               },
               "episodes": 0,
@@ -1182,6 +2910,106 @@
               "capped_episodes": 0,
               "capped_net_usd": 0.0
             }
+          },
+          "breakeven": {
+            "episodes": 0,
+            "total_fee_pips": {
+              "n": 0,
+              "median": null,
+              "p90": null
+            },
+            "total_fee_pct_of_notional": {
+              "n": 0,
+              "median": null,
+              "p90": null
+            },
+            "other_fee_per_leg": 3.5e-05,
+            "kraken_fee_per_leg_pct": {
+              "n": 0,
+              "median": null,
+              "p90": null
+            },
+            "tiers": [
+              {
+                "tier": "$0+",
+                "min_30d_crypto_volume_usd": 0.0,
+                "kraken_fee_per_leg": 0.002,
+                "profitable": 0,
+                "episodes": 0,
+                "share": null
+              },
+              {
+                "tier": "$50K+",
+                "min_30d_crypto_volume_usd": 50000.0,
+                "kraken_fee_per_leg": 0.0016,
+                "profitable": 0,
+                "episodes": 0,
+                "share": null
+              },
+              {
+                "tier": "$100K+",
+                "min_30d_crypto_volume_usd": 100000.0,
+                "kraken_fee_per_leg": 0.0012,
+                "profitable": 0,
+                "episodes": 0,
+                "share": null
+              },
+              {
+                "tier": "$250K+",
+                "min_30d_crypto_volume_usd": 250000.0,
+                "kraken_fee_per_leg": 0.0008,
+                "profitable": 0,
+                "episodes": 0,
+                "share": null
+              },
+              {
+                "tier": "$500K+",
+                "min_30d_crypto_volume_usd": 500000.0,
+                "kraken_fee_per_leg": 0.0004,
+                "profitable": 0,
+                "episodes": 0,
+                "share": null
+              },
+              {
+                "tier": "$1M+",
+                "min_30d_crypto_volume_usd": 1000000.0,
+                "kraken_fee_per_leg": 0.0002,
+                "profitable": 0,
+                "episodes": 0,
+                "share": null
+              },
+              {
+                "tier": "$10M+",
+                "min_30d_crypto_volume_usd": 10000000.0,
+                "kraken_fee_per_leg": 0.0001,
+                "profitable": 0,
+                "episodes": 0,
+                "share": null
+              },
+              {
+                "tier": "$100M+",
+                "min_30d_crypto_volume_usd": 100000000.0,
+                "kraken_fee_per_leg": 1e-05,
+                "profitable": 0,
+                "episodes": 0,
+                "share": null
+              }
+            ]
+          },
+          "depth": {
+            "episodes": 0,
+            "with_depth": 0,
+            "qty_base": {
+              "n": 0,
+              "median": null,
+              "p90": null
+            },
+            "qty_usd": {
+              "n": 0,
+              "median": null,
+              "p90": null
+            },
+            "below_notional": 0
           }
         }
       }
@@ -1229,9 +3057,10 @@
             "skipped_pairs": 0,
             "share": 0.4418
           },
+          "gross_usd": 279487.9,
           "fee_scenarios": {
-            "retail": {
-              "scenario": "retail",
+            "fx_only_account": {
+              "scenario": "fx_only_account",
               "fees_per_leg": {
                 "kraken": 0.002,
                 "dukascopy": 3.5e-05
@@ -1245,37 +3074,59 @@
               "capped_episodes": 586,
               "capped_net_usd": -1052.02
             },
-            "institutional": {
-              "scenario": "institutional",
+            "kraken_1m_crypto": {
+              "scenario": "kraken_1m_crypto",
               "fees_per_leg": {
-                "kraken": 5e-06,
+                "kraken": 0.0002,
+                "dukascopy": 3.5e-05
+              },
+              "episodes": 586,
+              "gross_usd": 279487.9,
+              "costs_usd": 156260.82,
+              "net_usd": 123227.07,
+              "profitable_episodes": 586,
+              "profitable_net_usd": 123227.07,
+              "capped_episodes": 586,
+              "capped_net_usd": 151.85
+            },
+            "kraken_best_tier": {
+              "scenario": "kraken_best_tier",
+              "fees_per_leg": {
+                "kraken": 1e-05,
                 "dukascopy": 5e-06
               },
               "episodes": 586,
               "gross_usd": 279487.9,
-              "costs_usd": 6649.4,
-              "net_usd": 272838.5,
+              "costs_usd": 9974.1,
+              "net_usd": 269513.8,
               "profitable_episodes": 586,
-              "profitable_net_usd": 272838.5,
+              "profitable_net_usd": 269513.8,
               "capped_episodes": 586,
-              "capped_net_usd": 302.33
+              "capped_net_usd": 298.98
             }
           },
           "by_pair": {
             "EUR/USD": {
               "crosses": 706,
               "episodes": 198,
+              "gross_usd": 68510.0,
               "fee_scenarios": {
-                "retail": {
+                "fx_only_account": {
                   "gross_usd": 68510.0,
                   "costs_usd": 443397.9,
                   "net_usd": -374887.9,
                   "profitable_episodes": 0
                 },
-                "institutional": {
+                "kraken_1m_crypto": {
                   "gross_usd": 68510.0,
-                  "costs_usd": 2178.86,
-                  "net_usd": 66331.14,
+                  "costs_usd": 51203.2,
+                  "net_usd": 17306.8,
+                  "profitable_episodes": 198
+                },
+                "kraken_best_tier": {
+                  "gross_usd": 68510.0,
+                  "costs_usd": 3268.29,
+                  "net_usd": 65241.71,
                   "profitable_episodes": 198
                 }
               }
@@ -1283,17 +3134,24 @@
             "GBP/USD": {
               "crosses": 610,
               "episodes": 184,
+              "gross_usd": 79830.0,
               "fee_scenarios": {
-                "retail": {
+                "fx_only_account": {
                   "gross_usd": 79830.0,
                   "costs_usd": 494614.35,
                   "net_usd": -414784.35,
                   "profitable_episodes": 0
                 },
-                "institutional": {
+                "kraken_1m_crypto": {
                   "gross_usd": 79830.0,
-                  "costs_usd": 2430.54,
-                  "net_usd": 77399.46,
+                  "costs_usd": 57117.63,
+                  "net_usd": 22712.37,
+                  "profitable_episodes": 184
+                },
+                "kraken_best_tier": {
+                  "gross_usd": 79830.0,
+                  "costs_usd": 3645.81,
+                  "net_usd": 76184.19,
                   "profitable_episodes": 184
                 }
               }
@@ -1301,17 +3159,24 @@
             "USD/CHF": {
               "crosses": 531,
               "episodes": 204,
+              "gross_usd": 131147.9,
               "fee_scenarios": {
-                "retail": {
+                "fx_only_account": {
                   "gross_usd": 131147.9,
                   "costs_usd": 415140.0,
                   "net_usd": -283992.1,
                   "profitable_episodes": 0
                 },
-                "institutional": {
+                "kraken_1m_crypto": {
                   "gross_usd": 131147.9,
-                  "costs_usd": 2040.0,
-                  "net_usd": 129107.9,
+                  "costs_usd": 47940.0,
+                  "net_usd": 83207.9,
+                  "profitable_episodes": 204
+                },
+                "kraken_best_tier": {
+                  "gross_usd": 131147.9,
+                  "costs_usd": 3060.0,
+                  "net_usd": 128087.9,
                   "profitable_episodes": 204
                 }
               }
@@ -1319,14 +3184,21 @@
             "USD/JPY": {
               "crosses": 0,
               "episodes": 0,
+              "gross_usd": 0,
               "fee_scenarios": {
-                "retail": {
+                "fx_only_account": {
                   "gross_usd": 0.0,
                   "costs_usd": 0.0,
                   "net_usd": 0.0,
                   "profitable_episodes": 0
                 },
-                "institutional": {
+                "kraken_1m_crypto": {
+                  "gross_usd": 0.0,
+                  "costs_usd": 0.0,
+                  "net_usd": 0.0,
+                  "profitable_episodes": 0
+                },
+                "kraken_best_tier": {
                   "gross_usd": 0.0,
                   "costs_usd": 0.0,
                   "net_usd": 0.0,
@@ -1368,9 +3240,10 @@
             "skipped_pairs": 0,
             "share": 0.7671
           },
+          "gross_usd": 215168.03,
           "fee_scenarios": {
-            "retail": {
-              "scenario": "retail",
+            "fx_only_account": {
+              "scenario": "fx_only_account",
               "fees_per_leg": {
                 "kraken": 0.002,
                 "dukascopy": 3.5e-05
@@ -1384,37 +3257,59 @@
               "capped_episodes": 447,
               "capped_net_usd": -787.22
             },
-            "institutional": {
-              "scenario": "institutional",
+            "kraken_1m_crypto": {
+              "scenario": "kraken_1m_crypto",
               "fees_per_leg": {
-                "kraken": 5e-06,
+                "kraken": 0.0002,
+                "dukascopy": 3.5e-05
+              },
+              "episodes": 447,
+              "gross_usd": 215168.03,
+              "costs_usd": 119845.11,
+              "net_usd": 95322.92,
+              "profitable_episodes": 447,
+              "profitable_net_usd": 95322.92,
+              "capped_episodes": 447,
+              "capped_net_usd": 135.74
+            },
+            "kraken_best_tier": {
+              "scenario": "kraken_best_tier",
+              "fees_per_leg": {
+                "kraken": 1e-05,
                 "dukascopy": 5e-06
               },
               "episodes": 447,
               "gross_usd": 215168.03,
-              "costs_usd": 5099.79,
-              "net_usd": 210068.24,
+              "costs_usd": 7649.69,
+              "net_usd": 207518.34,
               "profitable_episodes": 447,
-              "profitable_net_usd": 210068.24,
+              "profitable_net_usd": 207518.34,
               "capped_episodes": 447,
-              "capped_net_usd": 251.11
+              "capped_net_usd": 248.55
             }
           },
           "by_pair": {
             "EUR/USD": {
               "crosses": 2252,
               "episodes": 135,
+              "gross_usd": 47110.0,
               "fee_scenarios": {
-                "retail": {
+                "fx_only_account": {
                   "gross_usd": 47110.0,
                   "costs_usd": 302312.96,
                   "net_usd": -255202.96,
                   "profitable_episodes": 0
                 },
-                "institutional": {
+                "kraken_1m_crypto": {
                   "gross_usd": 47110.0,
-                  "costs_usd": 1485.57,
-                  "net_usd": 45624.43,
+                  "costs_usd": 34910.83,
+                  "net_usd": 12199.17,
+                  "profitable_episodes": 135
+                },
+                "kraken_best_tier": {
+                  "gross_usd": 47110.0,
+                  "costs_usd": 2228.35,
+                  "net_usd": 44881.65,
                   "profitable_episodes": 135
                 }
               }
@@ -1422,17 +3317,24 @@
             "GBP/USD": {
               "crosses": 1967,
               "episodes": 154,
+              "gross_usd": 67090.0,
               "fee_scenarios": {
-                "retail": {
+                "fx_only_account": {
                   "gross_usd": 67090.0,
                   "costs_usd": 413964.72,
                   "net_usd": -346874.72,
                   "profitable_episodes": 0
                 },
-                "institutional": {
+                "kraken_1m_crypto": {
                   "gross_usd": 67090.0,
-                  "costs_usd": 2034.22,
-                  "net_usd": 65055.78,
+                  "costs_usd": 47804.28,
+                  "net_usd": 19285.72,
+                  "profitable_episodes": 154
+                },
+                "kraken_best_tier": {
+                  "gross_usd": 67090.0,
+                  "costs_usd": 3051.34,
+                  "net_usd": 64038.66,
                   "profitable_episodes": 154
                 }
               }
@@ -1440,17 +3342,24 @@
             "USD/CHF": {
               "crosses": 1837,
               "episodes": 158,
+              "gross_usd": 100968.03,
               "fee_scenarios": {
-                "retail": {
+                "fx_only_account": {
                   "gross_usd": 100968.03,
                   "costs_usd": 321530.0,
                   "net_usd": -220561.97,
                   "profitable_episodes": 0
                 },
-                "institutional": {
+                "kraken_1m_crypto": {
                   "gross_usd": 100968.03,
-                  "costs_usd": 1580.0,
-                  "net_usd": 99388.03,
+                  "costs_usd": 37130.0,
+                  "net_usd": 63838.03,
+                  "profitable_episodes": 158
+                },
+                "kraken_best_tier": {
+                  "gross_usd": 100968.03,
+                  "costs_usd": 2370.0,
+                  "net_usd": 98598.03,
                   "profitable_episodes": 158
                 }
               }
@@ -1458,14 +3367,21 @@
             "USD/JPY": {
               "crosses": 0,
               "episodes": 0,
+              "gross_usd": 0,
               "fee_scenarios": {
-                "retail": {
+                "fx_only_account": {
                   "gross_usd": 0.0,
                   "costs_usd": 0.0,
                   "net_usd": 0.0,
                   "profitable_episodes": 0
                 },
-                "institutional": {
+                "kraken_1m_crypto": {
+                  "gross_usd": 0.0,
+                  "costs_usd": 0.0,
+                  "net_usd": 0.0,
+                  "profitable_episodes": 0
+                },
+                "kraken_best_tier": {
                   "gross_usd": 0.0,
                   "costs_usd": 0.0,
                   "net_usd": 0.0,
@@ -1507,9 +3423,10 @@
             "skipped_pairs": 0,
             "share": 0.8904
           },
+          "gross_usd": 100002.15,
           "fee_scenarios": {
-            "retail": {
-              "scenario": "retail",
+            "fx_only_account": {
+              "scenario": "fx_only_account",
               "fees_per_leg": {
                 "kraken": 0.002,
                 "dukascopy": 3.5e-05
@@ -1523,37 +3440,59 @@
               "capped_episodes": 205,
               "capped_net_usd": -349.18
             },
-            "institutional": {
-              "scenario": "institutional",
+            "kraken_1m_crypto": {
+              "scenario": "kraken_1m_crypto",
               "fees_per_leg": {
-                "kraken": 5e-06,
+                "kraken": 0.0002,
+                "dukascopy": 3.5e-05
+              },
+              "episodes": 205,
+              "gross_usd": 100002.15,
+              "costs_usd": 54742.68,
+              "net_usd": 45259.47,
+              "profitable_episodes": 205,
+              "profitable_net_usd": 45259.47,
+              "capped_episodes": 205,
+              "capped_net_usd": 67.29
+            },
+            "kraken_best_tier": {
+              "scenario": "kraken_best_tier",
+              "fees_per_leg": {
+                "kraken": 1e-05,
                 "dukascopy": 5e-06
               },
               "episodes": 205,
               "gross_usd": 100002.15,
-              "costs_usd": 2329.48,
-              "net_usd": 97672.67,
+              "costs_usd": 3494.21,
+              "net_usd": 96507.94,
               "profitable_episodes": 205,
-              "profitable_net_usd": 97672.67,
+              "profitable_net_usd": 96507.94,
               "capped_episodes": 205,
-              "capped_net_usd": 119.35
+              "capped_net_usd": 118.2
             }
           },
           "by_pair": {
             "EUR/USD": {
               "crosses": 3207,
               "episodes": 61,
+              "gross_usd": 21350.0,
               "fee_scenarios": {
-                "retail": {
+                "fx_only_account": {
                   "gross_usd": 21350.0,
                   "costs_usd": 136597.88,
                   "net_usd": -115247.88,
                   "profitable_episodes": 0
                 },
-                "institutional": {
+                "kraken_1m_crypto": {
                   "gross_usd": 21350.0,
-                  "costs_usd": 671.24,
-                  "net_usd": 20678.76,
+                  "costs_usd": 15774.2,
+                  "net_usd": 5575.8,
+                  "profitable_episodes": 61
+                },
+                "kraken_best_tier": {
+                  "gross_usd": 21350.0,
+                  "costs_usd": 1006.86,
+                  "net_usd": 20343.14,
                   "profitable_episodes": 61
                 }
               }
@@ -1561,17 +3500,24 @@
             "GBP/USD": {
               "crosses": 2887,
               "episodes": 68,
+              "gross_usd": 29740.0,
               "fee_scenarios": {
-                "retail": {
+                "fx_only_account": {
                   "gross_usd": 29740.0,
                   "costs_usd": 182790.42,
                   "net_usd": -153050.42,
                   "profitable_episodes": 0
                 },
-                "institutional": {
+                "kraken_1m_crypto": {
                   "gross_usd": 29740.0,
-                  "costs_usd": 898.23,
-                  "net_usd": 28841.77,
+                  "costs_usd": 21108.48,
+                  "net_usd": 8631.52,
+                  "profitable_episodes": 68
+                },
+                "kraken_best_tier": {
+                  "gross_usd": 29740.0,
+                  "costs_usd": 1347.35,
+                  "net_usd": 28392.65,
                   "profitable_episodes": 68
                 }
               }
@@ -1579,17 +3525,24 @@
             "USD/CHF": {
               "crosses": 2704,
               "episodes": 76,
+              "gross_usd": 48912.15,
               "fee_scenarios": {
-                "retail": {
+                "fx_only_account": {
                   "gross_usd": 48912.15,
                   "costs_usd": 154660.0,
                   "net_usd": -105747.85,
                   "profitable_episodes": 0
                 },
-                "institutional": {
+                "kraken_1m_crypto": {
                   "gross_usd": 48912.15,
-                  "costs_usd": 760.0,
-                  "net_usd": 48152.15,
+                  "costs_usd": 17860.0,
+                  "net_usd": 31052.15,
+                  "profitable_episodes": 76
+                },
+                "kraken_best_tier": {
+                  "gross_usd": 48912.15,
+                  "costs_usd": 1140.0,
+                  "net_usd": 47772.15,
                   "profitable_episodes": 76
                 }
               }
@@ -1597,14 +3550,21 @@
             "USD/JPY": {
               "crosses": 0,
               "episodes": 0,
+              "gross_usd": 0,
               "fee_scenarios": {
-                "retail": {
+                "fx_only_account": {
                   "gross_usd": 0.0,
                   "costs_usd": 0.0,
                   "net_usd": 0.0,
                   "profitable_episodes": 0
                 },
-                "institutional": {
+                "kraken_1m_crypto": {
+                  "gross_usd": 0.0,
+                  "costs_usd": 0.0,
+                  "net_usd": 0.0,
+                  "profitable_episodes": 0
+                },
+                "kraken_best_tier": {
                   "gross_usd": 0.0,
                   "costs_usd": 0.0,
                   "net_usd": 0.0,
@@ -1657,9 +3617,10 @@
             "skipped_pairs": 0,
             "share": 0.4726
           },
+          "gross_usd": 277304.21,
           "fee_scenarios": {
-            "retail": {
-              "scenario": "retail",
+            "fx_only_account": {
+              "scenario": "fx_only_account",
               "fees_per_leg": {
                 "kraken": 0.002,
                 "dukascopy": 3.5e-05
@@ -1673,37 +3634,59 @@
               "capped_episodes": 579,
               "capped_net_usd": -1106.31
             },
-            "institutional": {
-              "scenario": "institutional",
+            "kraken_1m_crypto": {
+              "scenario": "kraken_1m_crypto",
               "fees_per_leg": {
-                "kraken": 5e-06,
+                "kraken": 0.0002,
+                "dukascopy": 3.5e-05
+              },
+              "episodes": 579,
+              "gross_usd": 277304.21,
+              "costs_usd": 154936.13,
+              "net_usd": 122368.08,
+              "profitable_episodes": 579,
+              "profitable_net_usd": 122368.08,
+              "capped_episodes": 579,
+              "capped_net_usd": 167.56
+            },
+            "kraken_best_tier": {
+              "scenario": "kraken_best_tier",
+              "fees_per_leg": {
+                "kraken": 1e-05,
                 "dukascopy": 5e-06
               },
               "episodes": 579,
               "gross_usd": 277304.21,
-              "costs_usd": 6593.03,
-              "net_usd": 270711.19,
+              "costs_usd": 9889.54,
+              "net_usd": 267414.67,
               "profitable_episodes": 579,
-              "profitable_net_usd": 270711.19,
+              "profitable_net_usd": 267414.67,
               "capped_episodes": 579,
-              "capped_net_usd": 326.8
+              "capped_net_usd": 323.26
             }
           },
           "by_pair": {
             "EUR/USD": {
               "crosses": 668,
               "episodes": 186,
+              "gross_usd": 64510.0,
               "fee_scenarios": {
-                "retail": {
+                "fx_only_account": {
                   "gross_usd": 64510.0,
                   "costs_usd": 416523.81,
                   "net_usd": -352013.81,
                   "profitable_episodes": 0
                 },
-                "institutional": {
+                "kraken_1m_crypto": {
                   "gross_usd": 64510.0,
-                  "costs_usd": 2046.8,
-                  "net_usd": 62463.2,
+                  "costs_usd": 48099.8,
+                  "net_usd": 16410.2,
+                  "profitable_episodes": 186
+                },
+                "kraken_best_tier": {
+                  "gross_usd": 64510.0,
+                  "costs_usd": 3070.2,
+                  "net_usd": 61439.8,
                   "profitable_episodes": 186
                 }
               }
@@ -1711,17 +3694,24 @@
             "GBP/USD": {
               "crosses": 568,
               "episodes": 192,
+              "gross_usd": 83230.0,
               "fee_scenarios": {
-                "retail": {
+                "fx_only_account": {
                   "gross_usd": 83230.0,
                   "costs_usd": 516122.14,
                   "net_usd": -432892.14,
                   "profitable_episodes": 0
                 },
-                "institutional": {
+                "kraken_1m_crypto": {
                   "gross_usd": 83230.0,
-                  "costs_usd": 2536.23,
-                  "net_usd": 80693.77,
+                  "costs_usd": 59601.33,
+                  "net_usd": 23628.67,
+                  "profitable_episodes": 192
+                },
+                "kraken_best_tier": {
+                  "gross_usd": 83230.0,
+                  "costs_usd": 3804.34,
+                  "net_usd": 79425.66,
                   "profitable_episodes": 192
                 }
               }
@@ -1729,17 +3719,24 @@
             "USD/CHF": {
               "crosses": 546,
               "episodes": 201,
+              "gross_usd": 129564.21,
               "fee_scenarios": {
-                "retail": {
+                "fx_only_account": {
                   "gross_usd": 129564.21,
                   "costs_usd": 409035.0,
                   "net_usd": -279470.79,
                   "profitable_episodes": 0
                 },
-                "institutional": {
+                "kraken_1m_crypto": {
                   "gross_usd": 129564.21,
-                  "costs_usd": 2010.0,
-                  "net_usd": 127554.21,
+                  "costs_usd": 47235.0,
+                  "net_usd": 82329.21,
+                  "profitable_episodes": 201
+                },
+                "kraken_best_tier": {
+                  "gross_usd": 129564.21,
+                  "costs_usd": 3015.0,
+                  "net_usd": 126549.21,
                   "profitable_episodes": 201
                 }
               }
@@ -1747,14 +3744,21 @@
             "USD/JPY": {
               "crosses": 0,
               "episodes": 0,
+              "gross_usd": 0,
               "fee_scenarios": {
-                "retail": {
+                "fx_only_account": {
                   "gross_usd": 0.0,
                   "costs_usd": 0.0,
                   "net_usd": 0.0,
                   "profitable_episodes": 0
                 },
-                "institutional": {
+                "kraken_1m_crypto": {
+                  "gross_usd": 0.0,
+                  "costs_usd": 0.0,
+                  "net_usd": 0.0,
+                  "profitable_episodes": 0
+                },
+                "kraken_best_tier": {
                   "gross_usd": 0.0,
                   "costs_usd": 0.0,
                   "net_usd": 0.0,
@@ -1796,9 +3800,10 @@
             "skipped_pairs": 0,
             "share": 0.7363
           },
+          "gross_usd": 220188.21,
           "fee_scenarios": {
-            "retail": {
-              "scenario": "retail",
+            "fx_only_account": {
+              "scenario": "fx_only_account",
               "fees_per_leg": {
                 "kraken": 0.002,
                 "dukascopy": 3.5e-05
@@ -1812,37 +3817,59 @@
               "capped_episodes": 458,
               "capped_net_usd": -858.11
             },
-            "institutional": {
-              "scenario": "institutional",
+            "kraken_1m_crypto": {
+              "scenario": "kraken_1m_crypto",
               "fees_per_leg": {
-                "kraken": 5e-06,
+                "kraken": 0.0002,
+                "dukascopy": 3.5e-05
+              },
+              "episodes": 458,
+              "gross_usd": 220188.21,
+              "costs_usd": 122571.68,
+              "net_usd": 97616.53,
+              "profitable_episodes": 458,
+              "profitable_net_usd": 97616.53,
+              "capped_episodes": 458,
+              "capped_net_usd": 146.29
+            },
+            "kraken_best_tier": {
+              "scenario": "kraken_best_tier",
+              "fees_per_leg": {
+                "kraken": 1e-05,
                 "dukascopy": 5e-06
               },
               "episodes": 458,
               "gross_usd": 220188.21,
-              "costs_usd": 5215.82,
-              "net_usd": 214972.4,
+              "costs_usd": 7823.72,
+              "net_usd": 212364.49,
               "profitable_episodes": 458,
-              "profitable_net_usd": 214972.4,
+              "profitable_net_usd": 212364.49,
               "capped_episodes": 458,
-              "capped_net_usd": 271.84
+              "capped_net_usd": 269.05
             }
           },
           "by_pair": {
             "EUR/USD": {
               "crosses": 2274,
               "episodes": 141,
+              "gross_usd": 49070.0,
               "fee_scenarios": {
-                "retail": {
+                "fx_only_account": {
                   "gross_usd": 49070.0,
                   "costs_usd": 315748.96,
                   "net_usd": -266678.96,
                   "profitable_episodes": 0
                 },
-                "institutional": {
+                "kraken_1m_crypto": {
                   "gross_usd": 49070.0,
-                  "costs_usd": 1551.59,
-                  "net_usd": 47518.41,
+                  "costs_usd": 36462.41,
+                  "net_usd": 12607.59,
+                  "profitable_episodes": 141
+                },
+                "kraken_best_tier": {
+                  "gross_usd": 49070.0,
+                  "costs_usd": 2327.39,
+                  "net_usd": 46742.61,
                   "profitable_episodes": 141
                 }
               }
@@ -1850,17 +3877,24 @@
             "GBP/USD": {
               "crosses": 1987,
               "episodes": 154,
+              "gross_usd": 67210.0,
               "fee_scenarios": {
-                "retail": {
+                "fx_only_account": {
                   "gross_usd": 67210.0,
                   "costs_usd": 413964.66,
                   "net_usd": -346754.66,
                   "profitable_episodes": 0
                 },
-                "institutional": {
+                "kraken_1m_crypto": {
                   "gross_usd": 67210.0,
-                  "costs_usd": 2034.22,
-                  "net_usd": 65175.78,
+                  "costs_usd": 47804.27,
+                  "net_usd": 19405.73,
+                  "profitable_episodes": 154
+                },
+                "kraken_best_tier": {
+                  "gross_usd": 67210.0,
+                  "costs_usd": 3051.34,
+                  "net_usd": 64158.66,
                   "profitable_episodes": 154
                 }
               }
@@ -1868,17 +3902,24 @@
             "USD/CHF": {
               "crosses": 1824,
               "episodes": 163,
+              "gross_usd": 103908.21,
               "fee_scenarios": {
-                "retail": {
+                "fx_only_account": {
                   "gross_usd": 103908.21,
                   "costs_usd": 331705.0,
                   "net_usd": -227796.79,
                   "profitable_episodes": 0
                 },
-                "institutional": {
+                "kraken_1m_crypto": {
                   "gross_usd": 103908.21,
-                  "costs_usd": 1630.0,
-                  "net_usd": 102278.21,
+                  "costs_usd": 38305.0,
+                  "net_usd": 65603.21,
+                  "profitable_episodes": 163
+                },
+                "kraken_best_tier": {
+                  "gross_usd": 103908.21,
+                  "costs_usd": 2445.0,
+                  "net_usd": 101463.21,
                   "profitable_episodes": 163
                 }
               }
@@ -1886,14 +3927,21 @@
             "USD/JPY": {
               "crosses": 0,
               "episodes": 0,
+              "gross_usd": 0,
               "fee_scenarios": {
-                "retail": {
+                "fx_only_account": {
                   "gross_usd": 0.0,
                   "costs_usd": 0.0,
                   "net_usd": 0.0,
                   "profitable_episodes": 0
                 },
-                "institutional": {
+                "kraken_1m_crypto": {
+                  "gross_usd": 0.0,
+                  "costs_usd": 0.0,
+                  "net_usd": 0.0,
+                  "profitable_episodes": 0
+                },
+                "kraken_best_tier": {
                   "gross_usd": 0.0,
                   "costs_usd": 0.0,
                   "net_usd": 0.0,
@@ -1935,9 +3983,10 @@
             "skipped_pairs": 0,
             "share": 0.887
           },
+          "gross_usd": 97983.86,
           "fee_scenarios": {
-            "retail": {
-              "scenario": "retail",
+            "fx_only_account": {
+              "scenario": "fx_only_account",
               "fees_per_leg": {
                 "kraken": 0.002,
                 "dukascopy": 3.5e-05
@@ -1951,37 +4000,59 @@
               "capped_episodes": 202,
               "capped_net_usd": -318.73
             },
-            "institutional": {
-              "scenario": "institutional",
+            "kraken_1m_crypto": {
+              "scenario": "kraken_1m_crypto",
               "fees_per_leg": {
-                "kraken": 5e-06,
+                "kraken": 0.0002,
+                "dukascopy": 3.5e-05
+              },
+              "episodes": 202,
+              "gross_usd": 97983.86,
+              "costs_usd": 54089.42,
+              "net_usd": 43894.44,
+              "profitable_episodes": 202,
+              "profitable_net_usd": 43894.44,
+              "capped_episodes": 202,
+              "capped_net_usd": 58.72
+            },
+            "kraken_best_tier": {
+              "scenario": "kraken_best_tier",
+              "fees_per_leg": {
+                "kraken": 1e-05,
                 "dukascopy": 5e-06
               },
               "episodes": 202,
               "gross_usd": 97983.86,
-              "costs_usd": 2301.68,
-              "net_usd": 95682.18,
+              "costs_usd": 3452.52,
+              "net_usd": 94531.34,
               "profitable_episodes": 202,
-              "profitable_net_usd": 95682.18,
+              "profitable_net_usd": 94531.34,
               "capped_episodes": 202,
-              "capped_net_usd": 105.9
+              "capped_net_usd": 104.85
             }
           },
           "by_pair": {
             "EUR/USD": {
               "crosses": 3214,
               "episodes": 60,
+              "gross_usd": 20930.0,
               "fee_scenarios": {
-                "retail": {
+                "fx_only_account": {
                   "gross_usd": 20930.0,
                   "costs_usd": 134358.63,
                   "net_usd": -113428.63,
                   "profitable_episodes": 0
                 },
-                "institutional": {
+                "kraken_1m_crypto": {
                   "gross_usd": 20930.0,
-                  "costs_usd": 660.24,
-                  "net_usd": 20269.76,
+                  "costs_usd": 15515.62,
+                  "net_usd": 5414.38,
+                  "profitable_episodes": 60
+                },
+                "kraken_best_tier": {
+                  "gross_usd": 20930.0,
+                  "costs_usd": 990.36,
+                  "net_usd": 19939.64,
                   "profitable_episodes": 60
                 }
               }
@@ -1989,17 +4060,24 @@
             "GBP/USD": {
               "crosses": 2897,
               "episodes": 69,
+              "gross_usd": 30320.0,
               "fee_scenarios": {
-                "retail": {
+                "fx_only_account": {
                   "gross_usd": 30320.0,
                   "costs_usd": 185477.71,
                   "net_usd": -155157.71,
                   "profitable_episodes": 0
                 },
-                "institutional": {
+                "kraken_1m_crypto": {
                   "gross_usd": 30320.0,
-                  "costs_usd": 911.44,
-                  "net_usd": 29408.56,
+                  "costs_usd": 21418.8,
+                  "net_usd": 8901.2,
+                  "profitable_episodes": 69
+                },
+                "kraken_best_tier": {
+                  "gross_usd": 30320.0,
+                  "costs_usd": 1367.16,
+                  "net_usd": 28952.84,
                   "profitable_episodes": 69
                 }
               }
@@ -2007,17 +4085,24 @@
             "USD/CHF": {
               "crosses": 2710,
               "episodes": 73,
+              "gross_usd": 46733.86,
               "fee_scenarios": {
-                "retail": {
+                "fx_only_account": {
                   "gross_usd": 46733.86,
                   "costs_usd": 148555.0,
                   "net_usd": -101821.14,
                   "profitable_episodes": 0
                 },
-                "institutional": {
+                "kraken_1m_crypto": {
                   "gross_usd": 46733.86,
-                  "costs_usd": 730.0,
-                  "net_usd": 46003.86,
+                  "costs_usd": 17155.0,
+                  "net_usd": 29578.86,
+                  "profitable_episodes": 73
+                },
+                "kraken_best_tier": {
+                  "gross_usd": 46733.86,
+                  "costs_usd": 1095.0,
+                  "net_usd": 45638.86,
                   "profitable_episodes": 73
                 }
               }
@@ -2025,14 +4110,21 @@
             "USD/JPY": {
               "crosses": 0,
               "episodes": 0,
+              "gross_usd": 0,
               "fee_scenarios": {
-                "retail": {
+                "fx_only_account": {
                   "gross_usd": 0.0,
                   "costs_usd": 0.0,
                   "net_usd": 0.0,
                   "profitable_episodes": 0
                 },
-                "institutional": {
+                "kraken_1m_crypto": {
+                  "gross_usd": 0.0,
+                  "costs_usd": 0.0,
+                  "net_usd": 0.0,
+                  "profitable_episodes": 0
+                },
+                "kraken_best_tier": {
                   "gross_usd": 0.0,
                   "costs_usd": 0.0,
                   "net_usd": 0.0,
@@ -2049,8 +4141,119 @@
     "Only executable crosses count: one venue's bid must exceed the other venue's ask.",
     "Episodes are one hypothetical trade each, valued at the first observation, as in paper_ledger.",
     "The capped net uses Kraken's recorded top-of-book quantity where depth exists (sessions only).",
-    "Dukascopy volume fields are carried but do not cap size; no latency, slippage or rejection is modelled."
+    "Dukascopy and Bitstamp volume fields do not cap size; no latency, slippage or rejection is modelled."
   ],
+  "truefx_control": {
+    "EUR/USD": {
+      "truefx_quotes": 1450,
+      "truefx_vs_dukascopy_lag": {
+        "lag_ms": -200,
+        "correlation": 0.534246,
+        "points": 1957
+      },
+      "kraken_vs_truefx_lag": {
+        "lag_ms": 1320,
+        "correlation": 0.250178,
+        "points": 1948
+      },
+      "truefx_minus_dukascopy": {
+        "n": 723,
+        "mean_pips": 0.05,
+        "sd_pips": 0.1,
+        "first_half_mean_pips": 0.03,
+        "second_half_mean_pips": 0.08
+      },
+      "kraken_minus_truefx": {
+        "n": 1450,
+        "mean_pips": -3.77,
+        "sd_pips": 0.27,
+        "first_half_mean_pips": -3.73,
+        "second_half_mean_pips": -3.81
+      }
+    },
+    "GBP/USD": {
+      "truefx_quotes": 1451,
+      "truefx_vs_dukascopy_lag": {
+        "lag_ms": -200,
+        "correlation": 0.519675,
+        "points": 1957
+      },
+      "kraken_vs_truefx_lag": {
+        "lag_ms": 1320,
+        "correlation": 0.216604,
+        "points": 1948
+      },
+      "truefx_minus_dukascopy": {
+        "n": 675,
+        "mean_pips": -0.02,
+        "sd_pips": 0.12,
+        "first_half_mean_pips": -0.06,
+        "second_half_mean_pips": 0.02
+      },
+      "kraken_minus_truefx": {
+        "n": 1451,
+        "mean_pips": -4.81,
+        "sd_pips": 0.36,
+        "first_half_mean_pips": -4.8,
+        "second_half_mean_pips": -4.83
+      }
+    },
+    "USD/CHF": {
+      "truefx_quotes": 1440,
+      "truefx_vs_dukascopy_lag": {
+        "lag_ms": -240,
+        "correlation": 0.476752,
+        "points": 1957
+      },
+      "kraken_vs_truefx_lag": {
+        "lag_ms": 2690,
+        "correlation": 0.074617,
+        "points": 1948
+      },
+      "truefx_minus_dukascopy": {
+        "n": 651,
+        "mean_pips": 0.01,
+        "sd_pips": 0.1,
+        "first_half_mean_pips": -0.01,
+        "second_half_mean_pips": 0.03
+      },
+      "kraken_minus_truefx": {
+        "n": 1440,
+        "mean_pips": 6.18,
+        "sd_pips": 0.4,
+        "first_half_mean_pips": 6.36,
+        "second_half_mean_pips": 6.0
+      }
+    },
+    "USD/JPY": {
+      "truefx_quotes": 1451,
+      "truefx_vs_dukascopy_lag": {
+        "lag_ms": -340,
+        "correlation": 0.59353,
+        "points": 1957
+      },
+      "kraken_vs_truefx_lag": {
+        "lag_ms": -4850,
+        "correlation": 0.019914,
+        "points": 1948
+      },
+      "truefx_minus_dukascopy": {
+        "n": 790,
+        "mean_pips": -0.01,
+        "sd_pips": 0.16,
+        "first_half_mean_pips": 0.03,
+        "second_half_mean_pips": -0.06
+      },
+      "kraken_minus_truefx": {
+        "n": 1451,
+        "mean_pips": -94.33,
+        "sd_pips": 12.48,
+        "first_half_mean_pips": -97.22,
+        "second_half_mean_pips": -91.44
+      }
+    }
+  },
+  "dukascopy_missing_hours_ms": [],
   "source": {
     "spot": "C:\\dev\\Forex-Arbitrage\\research\\recordings\\2026-11-17\\spot.jsonl",
     "opportunities": "C:\\dev\\Forex-Arbitrage\\research\\recordings\\2026-11-17\\opportunities.jsonl"
