@@ -6,6 +6,7 @@ artifacts/*
 !artifacts/gdelt_slices_query_choice.txt
 artifacts/gdelt_shards/
 recordings/
+cache/
 __pycache__/
 .pytest_cache/
 *.bak
