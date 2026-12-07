@@ -1,0 +1,382 @@
+% ICMLT 2027 submission draft. Class: IEEEtran (conference option), as in the conference's LaTeX template.
+% Numbers come from the Phase 3 ESA report (chapter 10) and research/paper/ieee/main.tex.
+% Compile: pdfLaTeX, BibTeX, pdfLaTeX, pdfLaTeX (Overleaf does this automatically).
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{adjustbox}
+\usepackage{textcomp}
+\usepackage[hidelinks]{hyperref}
+
+\newcommand{\bps}{\,bps}
+
+\begin{document}
+
+\title{Arbex: A Decoupled Machine-Learning Architecture for News-Aware Cross-Venue FX Arbitrage Monitoring, with a Pre-Registered Evaluation}
+
+\newcommand{\authorbox}[3]{\begin{tabular}[t]{@{}c@{}}
+#1\\ \textit{#2}\\ \textit{PES University}\\ Bengaluru, India\\ #3
+\end{tabular}}
+\author{%
+\authorbox{Dr. Chaitra B}{Dept. of CSE}{chaitrab@pes.edu}%
+\hspace{2.5em}%
+\authorbox{Dhruv Menon}{Dept. of CSE}{dhruvmenon2005@gmail.com}%
+\hspace{2.5em}%
+\authorbox{Davis Philip}{Dept. of CSE}{dav.philip28@gmail.com}\\[2ex]
+\authorbox{Nikhil Thomas Sojan}{Dept. of CSE}{nikhil.thomas.sojan@gmail.com}%
+\hspace{2.5em}%
+\authorbox{Navika Srikanth}{Dept. of CSE}{navikasrikanth@gmail.com}%
+\thanks{Contact author: Davis Philip, dav.philip28@gmail.com; PES University, RR Campus, Bengaluru 560085, India; phone: \textbf{[to be added]}.}%
+}
+
+\maketitle
+
+\begin{abstract}
+A cross-venue foreign-exchange (FX) arbitrage monitor can find crossed quotes quickly, but it cannot tell which
+of them news has made unreliable, and a language model placed in the detection path can make it slow. We describe
+Arbex, a system that keeps a FinBERT-based semantic service outside the detection path, lets news only lower a
+gap's confidence by a capped amount, and presents the result in a plain-language retail dashboard whose money
+figures are hypothetical. We evaluate what the machine-learning layer adds under a pre-registered protocol. After a
+scheduled release, a fixed theory rule calls the direction of the 15-minute reaction right 68.4\% of the time
+(1,385 releases, 76 out-of-sample months) and a learned model 63.5\%; from the moment an article can be read the
+direction is a coin toss (48.8\%). Headline activity predicts the size of the next move and replicates out of
+sample, but 61 to 72\% of the effect is shared with recent volatility. News channels gave no ranking gain in a
+live recording. A detected gap reaches a browser in a median 3.5\,ms. Of 744 gaps on one recorded day, none
+is worth taking at a retail fee of 0.20\% per leg. We also report four silent data errors that changed conclusions.
+\end{abstract}
+
+\begin{IEEEkeywords}
+foreign exchange, arbitrage detection, news analytics, FinBERT, microservice architecture, calibration,
+pre-registration
+\end{IEEEkeywords}
+
+%--------------------------------------------------------------------------------------------
+\section{Introduction}
+Several venues quote the same currency pair at slightly different prices. When one venue's bid exceeds
+another's ask, a detector can flag a cross-venue gap, and when three pairs convert at a profit a triangular gap.
+Real gaps close within milliseconds~\cite{aquilina2022}, and many apparent gaps are only a stale quote on a slow
+venue~\cite{foucault2017,fenn2009}. A useful monitor must therefore decide whether each gap is executable, rank it, and
+explain why. News complicates this twice: it moves prices within seconds, and it is processed by a language model
+that is slow compared with a price comparison.
+
+Arbex is a monitoring and research system that addresses both points. Its machine-learning component is a separate service,
+so that detection never waits for it, and its influence on a gap is bounded by design. We do not claim a trading
+strategy. The paper makes four contributions:
+\begin{enumerate}
+\item A decoupled architecture in which a FinBERT semantic service is reached over HTTP, cannot raise a
+gap's confidence, and is capped when it lowers it (Section~\ref{sec:arch}).
+\item A retail interface that explains each gap in plain language and values it only under stated, editable
+assumptions (Section~\ref{sec:ui}).
+\item A pre-registered evaluation of what the learned layer adds for direction, move size, calibration and ranking,
+including results that went against our expectation (Sections~\ref{sec:method} and~\ref{sec:results}).
+\item A measured account of system latency, of fees, of a real release (4 December 2026), and of four silent data errors
+(Section~\ref{sec:results}).
+\end{enumerate}
+
+\section{Related Work}
+\emph{Arbitrage and microstructure.} Algorithmic traders remove triangular opportunities in FX~\cite{chaboud2014,fenn2009},
+and genuine latency races last milliseconds~\cite{aquilina2022}. Foucault et al.~\cite{foucault2017} show that much apparent arbitrage is
+``toxic'': it is taken by traders who see a stale quote. We use this to design the stale-quote caution and the lagging-venue
+rule below.
+
+\emph{News and exchange rates.} Scheduled releases move exchange rates within minutes with signs that follow
+economic priors~\cite{abdv2003,faust2007,evanslyons2008}, and volatility remains elevated afterwards~\cite{ederington1993}.
+Automated text analytics have been used to quantify news-implied reactions~\cite{grossklussmann2011}, and news
+indices summarise uncertainty~\cite{bbd2016}. FinBERT~\cite{araci2019} provides sentiment for financial text, sentence
+embeddings~\cite{reimers2019} provide novelty, and GDELT~\cite{leetaru2013} supplies unscheduled headlines.
+
+\emph{Statistical practice.} We use cluster-robust inference~\cite{cameronmiller2015}, false-discovery control~\cite{bh1995},
+split-conformal intervals~\cite{lei2018}, calibration error~\cite{guo2017} and pre-registration~\cite{nosek2018}.
+The gap this paper addresses is the combination: a deployed system whose news layer was registered and tested
+before it was trusted, with negative results reported.
+
+%--------------------------------------------------------------------------------------------
+\section{System Architecture}\label{sec:arch}
+Figure~\ref{fig:arch} shows the services. Prices flow from the venues into a FastAPI backend that detects, filters,
+ranks and records gaps. News flows into a separate semantic service that the backend consults over HTTP; the
+dashboard reads from the backend only, and an offline research package reads the recordings. Detection and delivery
+use Redis publish/subscribe channels for raw gaps, scored gaps and order books.
+
+\begin{figure}[t]\centering
+\includegraphics[width=\columnwidth]{figures/architecture.png}
+\caption{Arbex services and data flows. The semantic service is outside the detection path.}\label{fig:arch}
+\end{figure}
+
+\subsection{Detection pipeline}
+For venue A's ask $a_A$ and venue B's bid $b_B$ inside the same aligned window, the gross edge is
+\begin{equation}
+e=\frac{b_B-a_A}{a_A}\times10^{4}\ \text{bps},\qquad D=\frac{b_B-a_A}{p}\ \text{pips},
+\end{equation}
+where $p$ is the pip size of the pair. A 20\,ms aligner treats quotes in the same window as simultaneous, which bounds
+but does not remove the stale-feed problem. Spot venues rarely quote the same level, so the engine subtracts the usual
+offset (a running median of $D$ for the venue pair) and reports only the unusual part
+$g=D-\tilde D$. On the recorded day, the two venues were a median 2.3 pips apart, while the median unusual part of a gap
+was 0.15 pip. A tracker classes a gap as ephemeral, flickering or persistent, with a confirmation step and a cooling period.
+
+A depth-aware execution filter walks down the level-2 book for the intended size to find the volume-weighted fill price
+$P_{\text{fill}}$ and the net edge
+\begin{equation}
+e_{\text{net}}=e-\frac{|P_{\text{fill}}-P_{\text{top}}|}{P_{\text{top}}}\times10^{4}-c_{\text{latency}}-c_{\text{spread}},
+\end{equation}
+and labels the gap viable, risky or unlikely. A composite ranker then scores it from 0 to 100 as a weighted sum of
+seven dimension scores, $S=\sum_{i=1}^{7}w_i d_i$ with $\sum w_i=1$, so each dimension's share of the score is reportable.
+
+\subsection{Semantic service and bounded news channels}
+The service scores each headline with FinBERT. When a headline reports a scheduled release, a calendar module identifies the
+release and an extractor reads the published figure. The surprise is $z=(\text{actual}-\text{forecast})/\sigma$, the predicted
+direction is the sign of $z$ times the indicator's economic sign, and the expected move is
+\begin{equation}
+\mathbb{E}|r|=a+b|z|+c\,v,
+\end{equation}
+with $v$ the mean absolute return at the same clock time over the previous 20 weekdays. The probability that the sign is
+right comes from a logistic regression on $|z|$, and move intervals are split-conformal.
+
+News can reach a gap's confidence through three channels. None can raise it, and each has a cap and is named in the ranking reason.
+The \emph{risk channel} subtracts at most 0.06: with $\rho$ the ratio of recent to normal activity per relevant headline and
+$I_{\text{rel}}$ equal to 1 from 15 minutes before to 10 minutes after a high-impact release,
+\begin{equation}
+\pi_{\text{risk}}=\min\!\big(0.06,\ 0.06\,\text{clip}((\rho-1.5)/1.5,0,1)+0.03\,I_{\text{rel}}\big).
+\end{equation}
+Table~\ref{tab:chan} summarises the channels. A \emph{direction channel} (at most 0.03) and a \emph{window channel} (at most 0.08) are logged in shadow mode and never applied.
+A stale-quote caution rises from zero below 1\,s of quote age to 0.05 at 5\,s. Because inputs are timed by publication,
+not receipt, and persist across restarts, replaying a recorded day reduced the share of time in which gaps were penalised from 65--68\% to 5--15\%.
+
+\begin{table}[t]\centering\footnotesize
+\caption{News channels and the stale-quote caution. Every channel can only lower a gap's confidence.}\label{tab:chan}
+\begin{adjustbox}{max width=\columnwidth}
+\begin{tabular}{@{}lccp{0.36\columnwidth}@{}}
+\toprule
+Channel & Cap & Applied & Input\
+\midrule
+Risk & 0.06 & Yes (from 21 Nov 2026) & Headline activity against normal; release window\
+Direction & 0.03 & No (logged) & Predicted direction against the gap's side\
+Window & 0.08 & No (logged) & Time around a scheduled release\
+Stale quote & 0.05 & Yes & Quote age, 0 below 1\,s to the cap at 5\,s\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\end{table}
+
+\section{Retail Interface}\label{sec:ui}
+The dashboard (Next.js, React) has seven screens that each answer one question in plain language: Market today,
+Opportunities, News, Pairs, Releases, Replay and Status. All share one client store fed by one WebSocket, so switching
+screens needs no reload, and every screen has light and dark themes and a phone layout (Fig.~\ref{fig:dash}).
+
+\begin{figure}[t]\centering
+\includegraphics[width=0.82\columnwidth]{figures/dashboard.png}
+\caption{The Market today screen: release banner, pair cards with news activity against normal, and the best gap with its
+confidence and hypothetical value.}\label{fig:dash}
+\end{figure}
+
+\emph{Hypothetical money view.} Because the value of a gap depends on assumptions, the view states them and lets the user
+change them. Each gap episode is taken once at first detection on the unusual part. For notional $N$ dollars and per-leg
+fee fractions $f_A,f_B$,
+\begin{equation}
+V=g\,u\,N,\qquad C=N(f_A+f_B),\qquad \text{net}=V-C,
+\end{equation}
+with $u$ the dollar value of a pip per unit. A gap counts only if its net is positive when found. A gap is also left out, with a
+switch to count it, when it looks like one venue lagging: one venue moved at least 3 pips in the preceding 3\,s while the other
+moved a fifth as much or less, it was found in the first minute after a major release, or it is at least ten times the day's typical gap.
+\emph{Replay} packages a recorded window (both venues' quotes, every gap, headlines with publication and receipt times, releases)
+and plays it at 10 to 120 times real speed.
+
+\section{Implementation and Reproducibility}\label{sec:impl}
+The backend is written in Python 3.12 with asyncio and FastAPI, and the semantic service is a second FastAPI process that hosts FinBERT.
+Redis publish/subscribe carries three channels: raw gaps, scored gaps and order books. The two services share no memory, so a failure or restart of the semantic service
+leaves detection running: the backend then receives a neutral news window instead of an error, and the ranking reason says that news was unavailable.
+The dashboard is a Next.js 16 and React 19 application that talks to the backend over one WebSocket and a small set of HTTP routes. The test suite uses pytest.
+
+Every number in this paper is produced by a command in the research package, which writes a result file with its SHA-256 hash.
+The protocol log records each hypothesis before its result, and a deviation is logged as a deviation rather than edited out.
+Four design rules follow from the data errors we found: every clock is checked against a known market reaction before a new test is run;
+inputs are timed by publication, not by receipt, so that a replay sees what the live system saw; synthetic demo content is never allowed into a logged prediction;
+and any sample that fails a sanity check is withdrawn and recollected rather than repaired.
+
+%--------------------------------------------------------------------------------------------
+\section{Evaluation Method}\label{sec:method}
+Hypotheses, metrics, baselines and stop rules were fixed in a dated, append-only, version-controlled protocol log
+before results; every deviation is logged. This is an internal log, not an external registry. Table~\ref{tab:data}
+lists the data.
+
+\begin{table}[t]\centering\footnotesize
+\caption{Data sets.}\label{tab:data}
+\begin{adjustbox}{max width=\columnwidth}
+\begin{tabular}{@{}p{0.27\columnwidth}p{0.68\columnwidth}@{}}
+\toprule
+Scheduled releases & 1,385 high-impact USD, EUR, GBP, JPY, CHF releases (2018--2025) with exact time and non-zero surprise, crossed with EUR/USD, GBP/USD, USD/JPY, USD/CHF; tested out of sample from Jan 2019\\
+Unscheduled news & 955,570 distinct GDELT headlines (Oct 2019--Apr 2025); 250,509 later headlines (May 2025--Oct 2026) for replication only\\
+Live recording & 37,604 Kraken--TrueFX gaps, 25 Oct--6 Nov 2026, each with its news snapshot\\
+Recorded day & 26 Nov 2026: 4,209 detections forming 744 gap episodes\\
+Release case & 4 Dec 2026 US employment report, captured once a second\\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\end{table}
+
+The unit is a release $\times$ pair. Release-time returns use $h\in\{1,5,15,30,60,120\}$ minutes with 15 primary; arrival-time
+returns start 15 minutes after the release, the assumed article delay. Direction is $\hat s=\operatorname{sign}(\hat\beta z)$ against the
+a-priori theory rule. An expanding monthly walk-forward with 12 training months gives 76 test months (2019-01 to 2025-04). Inference is
+clustered by release moment (about 900 clusters), or by UTC date for unscheduled news, with Benjamini--Hochberg correction. Live ranking is
+scored by next-poll persistence (AUC with a day bootstrap). Exploratory analyses are labelled and carry no decision weight.
+
+%--------------------------------------------------------------------------------------------
+\section{Results}\label{sec:results}
+
+\subsection{System behaviour}
+The backend handled more than 8,000 level-2 book updates a minute without starving its queues. A 30-minute live watch sampled every
+10 seconds (Table~\ref{tab:lat}) shows that freshness is set almost entirely by how often the venues are polled: everything after the poll adds well under a third of a second,
+and a detected gap reaches a browser in a median 3.5\,ms. Scoring one headline took 75\,ms at the median, 62\,ms of it FinBERT, and none of it ran in the detection process.
+The backend used about 0.1\% of the processor and 222\,MB; the semantic service 862\,MB.
+
+\begin{table}[t]\centering\footnotesize
+\caption{Latency from a venue price change to the user's screen (live, 26 Nov 2026).}\label{tab:lat}
+\begin{adjustbox}{max width=\columnwidth}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Step & Median & 95th pct.\\
+\midrule
+Age of a venue quote when compared & 948\,ms & 1,579\,ms\\
+One poll round for all legs & 375\,ms & 503\,ms\\
+Quote timestamp to browser & 251\,ms & 327\,ms\\
+Gap detected to browser (525 gaps) & 3.5\,ms & 8.1\,ms\\
+Switching between screens & 6\,ms & 12\,ms\\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\end{table}
+
+\emph{Offline detection test.} Against planted events in seeded synthetic feeds, with a 100\,ms window the detector recovered
+only 11.2\% of them (precision 2.8\%, median latency 134\,ms). We have not found the cause. It is reported because leaving it out would overstate the engine, and it heads our future work.
+
+\subsection{Direction after a scheduled release}
+With no fitted parameters, the theory rule called the 15-minute direction correctly in 68.4\% of about 3,650 release-pair cases
+(95\% interval 65.4--71.3), against 51.5\% for always guessing the majority; the learned model scored 63.5\% (60.2--66.6) and
+did not beat it. From the moment an article arrives, the learned model's direction is at chance (48.8\%, $p=0.27$).
+An exploratory scan of the assumed article delay $d$ (Fig.~\ref{fig:decay}) shows 62.3\% at $d=0$ (the release reaction) and 48.8 to 52.6\% at every delay
+from one to 30 minutes, none significantly different from a coin ($p\ge0.055$, seven uncorrected tests). The reaction is in the price within the first minute.
+Over 9 measured releases the first article reached us a median 23 minutes after the release, and fewer than half of releases
+had an article within 15 minutes.
+
+\begin{figure}[t]\centering
+\includegraphics[width=\columnwidth]{figures/decay.pdf}
+\caption{(a) Direction accuracy of the learned model against the assumed article delay (exploratory; dashed line: chance).
+(b) Share of articles arriving within 1, 2, 5 and 15 minutes of the release.}\label{fig:decay}
+\end{figure}
+
+\subsection{Move size, calibration and headline activity}
+The model ranks move size better than training-mean baselines (Spearman 0.29 against 0.19 and 0.24 at 15 minutes), but its error is not lower
+(12.01 against 11.54\bps, $p=0.15$), and after arrival the same-clock volatility baseline beats it (7.11 against 7.40\bps, $p<0.001$).
+The confidence output is calibrated historically (expected calibration error 0.041 at 15 minutes) but separates cases little (Fig.~\ref{fig:rel}): Brier 0.234
+against 0.232 for a constant rate. Conformal intervals cover 76.5\% and 86.9\% at nominal 80\% and 90\%.
+
+\begin{figure}[t]\centering
+\includegraphics[width=0.62\columnwidth]{figures/reliability.pdf}
+\caption{Reliability of the learned model's direction confidence for the 0--1 and 0--15 minute windows after a release. Points near the diagonal mean that stated confidence matches the observed hit rate.}\label{fig:rel}
+\end{figure}
+
+For unscheduled news, direction is null (hit rate 50.0\%, $p=0.95$). The number of headlines naming a pair's currencies in a 30-minute window, however, predicts
+the size of the next move (coefficients 0.043 at 30 minutes and 0.048 at 60, 1,445 date clusters), and the effect replicated on 18 new months
+(0.0405, $p=0.003$). An exploratory control shows that 61 to 72\% of the coefficient is shared with the previous 24 hours' volatility; a smaller effect survives
+(0.020 at 60 minutes, $p=0.0003$). We therefore read activity as partly a volatility-regime indicator. Semantic novelty was significant with the wrong sign ($\beta=-0.968$,
+$p=0.0005$) and is reported as not supported.
+
+\subsection{Live ranking}
+The outcome is whether a gap is still crossed at the next poll, about a second on (Table~\ref{tab:rank}). Adding the news channels
+did not improve ranking: in the locked window the risk and direction channels slightly lowered AUC (0.918 to 0.908 and 0.906), the window channel was
+indistinguishable from the detector, and in the later extension every interval of a difference contained zero. A pre-registered news-as-risk test
+(C40) was not supported, and its main comparison could not be run because the calendar archive held a single week. These results cannot say whether news helps rank gaps that
+could really be traded: crosses persisted 97.8 to 98.3\% of the time, and persistence rewards the stale gaps a news-aware ranker ought to distrust.
+The deployed models' live calls were also uninformative: the first text model was right on 44.4\% of 124 calls over four days.
+
+\begin{table}[t]\centering\footnotesize
+\caption{Next-poll persistence ranking: AUC and, in brackets, the 95\% day-bootstrap interval of the difference from the detector.}\label{tab:rank}
+\begin{adjustbox}{max width=\columnwidth}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+ & Locked (36,668 gaps, 6 d) & Clean (29,456, 4 d) & Extension (916, 3 d)\\
+\midrule
+Detector only & 0.918 & 0.948 & 0.815\\
++ risk & 0.908 [$-.016,-.003$] & 0.942 [$-.011,-.001$] & 0.827 [$-.027,+.022$]\\
++ risk + direction & 0.906 [$-.017,-.004$] & 0.941 [$-.012,-.001$] & 0.827 [$-.027,+.022$]\\
++ window & 0.920 [$-.002,+.004$] & 0.949 [$-.004,+.002$] & 0.814 [$-.002,+.013$]\\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\end{table}
+
+\subsection{Fees and the value of detected gaps}
+Table~\ref{tab:fees} values the 744 gaps of 26 November under two fee assumptions, each gap taken once at \$1 million. At an assumed
+institutional cost of \$5 per \$1 million per leg, 585 gaps pay and the day nets about \$8,500, roughly \$15 per million traded. At
+Kraken's retail fee of 0.20\% per leg, about 21.6 pips per leg on EUR/USD, none does. The TrueFX side of every gap is an indicative price that cannot be traded, and the
+product therefore presents gaps as a measurement of when and why prices diverge, not as a source of retail profit.
+
+\begin{table}[t]\centering\footnotesize
+\caption{Hypothetical value of the gaps of 26 November 2026 (\$1 million per gap).}\label{tab:fees}
+\begin{adjustbox}{max width=\columnwidth}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+ & \$5 per \$1M per leg & Retail 0.20\% per leg\\
+\midrule
+Gaps worth more than fees & 585 of 744 & 0 of 744\\
+Net made (hypothetical) & \$8,505 & \$0 (none taken)\\
+Net if every gap were taken & \$8,205 & $-\$1{,}719{,}205$\\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\end{table}
+
+\subsection{Case study: US employment report, 4 December 2026}
+Payrolls came in at $-6{,}000$ against a forecast of $+92{,}000$, which the theory rule reads as negative for the dollar. Within 14 seconds the dollar fell
+38 to 46\bps{} on all four pairs, 35 to 52 times a normal minute, and the direction matched the rule at one and at fifteen minutes (Fig.~\ref{fig:case}). The move
+(about 30\bps{} at one minute) was larger than the 7.6\bps{} historical average for an employment release, and part of it was given back within half an hour.
+
+\begin{figure}[t]\centering
+\includegraphics[width=0.95\columnwidth]{figures/release_case.png}
+\caption{The release minute on four pairs from the recording (19:00:19 IST). Kraken lags TrueFX by about 10\,s.}\label{fig:case}
+\end{figure}
+
+The news layer flagged the release in advance, lowered every gap's confidence from 15 minutes before to 10 after, and expected a larger hour than normal (22 to 23 against a normal 13 to 15\bps). The first headline with the figure reached
+Arbex 2.4 minutes after the release, when the move was over; another feed delivered it 33 minutes late. In the release minute the venues split: at 19:00:10 Kraken was 37 pips from TrueFX on GBP/USD against a usual 3, because it had not yet moved.
+The lagging-venue rule left out 24 of the 154 gaps in the caution window, lowering that window's hypothetical net from \$12,599 to \$5,215.
+
+\subsection{Four silent data errors}
+Free data hid errors that each changed a conclusion, all silent. (1) About 30\% of calendar rows stored a missing time as local midnight, including all 88 payrolls releases,
+and the UTC offsets kept an obsolete daylight-saving rule; our positive control failed twice until the clocks were corrected. (2) One-minute price files described as fixed Eastern Standard Time were
+New York wall-clock time with daylight saving, which produced a false reaction jump 60 minutes after every summer release (+0.5 against +8.5\bps{} after the fix). (3) A daily news request with newest-first sorting and
+a 250-record cap returned only the minutes before midnight UTC (88\% of kept headlines between 23:00 and 01:00 UTC), so the sample was withdrawn and re-collected. (4) The live feed filled quiet periods with synthetic demo headlines, 92\% of the logged predictions before 2 November, which voided an
+earlier model's USD/INR metrics. Checking each clock against a known market reaction before testing new hypotheses is what exposed them.
+
+%--------------------------------------------------------------------------------------------
+\section{Discussion and Limitations}
+For a system that reads articles, the direction an article reports belongs to a move that is already over: prices react within a minute, while more than half of the releases we measured had no article within 15.
+The value of news therefore lies more in timing and risk than in direction, such as warning that a release is due, measuring how prices reacted, and explaining why gaps cluster and quotes go stale around releases~\cite{foucault2017}.
+Bounding the language model's influence, and keeping it out of the detection path, was inexpensive and removed a class of failure: a slow model cannot delay a price comparison.
+
+For a retail user the practical consequence is about presentation more than prediction. A monitor that shows a gap without its fee, its age and its likely cause invites the reading that gaps are free money, which on our recorded day they were not.
+Showing the hypothetical value beside the fee assumption, and leaving out gaps that look like a lagging venue, turns the same detector into an explanation of why prices diverge.
+For researchers, the pre-registered design mattered because most of the expected effects did not appear: a learned direction model, a semantic novelty score and a news-aware ranking all failed their tests, and each would have looked plausible in an unregistered exploratory run.
+
+The results are limited. The intraday analysis covers four major pairs because no free intraday history exists for USD/INR, which is analysed daily only. The GDELT headlines are English-only and start in October 2019.
+The delay scan and the volatility control are exploratory with uncorrected comparisons. The live evidence comes partly from an indicative feed, spans two to eight recorded days depending on the test, and was gathered while one venue was often degraded; the persistence outcome does not measure tradability.
+The product evidence rests on single days and one release, all recorded on one laptop and network. The protocol log is version-controlled but not held by an outside registry. The offline detection test recovered only 11.2\% of planted events and its cause is unknown.
+
+\emph{Threats to validity.} Internal validity is limited by the exploratory scans, whose uncorrected tests can only suggest effects. Construct validity is limited by using next-poll persistence as the ranking outcome, which favours stale gaps.
+External validity is limited by four major pairs standing in for USD/INR, by an English-only news source, and by a short live window recorded during one venue's degraded periods; the results should not be read as holding for other venues, other years or executable prices.
+
+\section{Conclusion}
+Arbex shows that a machine-learning news layer can be added to a cross-venue FX arbitrage monitor without slowing detection or overstating confidence, and that what the layer adds is narrower than expected.
+Direction is predictable only immediately after a scheduled release, not once an article can be read; headline activity predicts move size but overlaps with recent volatility; and news gave no ranking gain in a small live recording.
+Fees, not detection, decide whether gaps are worth taking: none was at a retail fee. Future work is to judge ranking by whether a gap is still tradable on fresh quotes, to stream Kraken instead of polling, to find the cause of the low recall in the offline test, and to repeat the study on NSE and BSE currency futures for USD/INR.
+The code, result artifacts with SHA-256 hashes, and the protocol log are available as a reproducibility package (Section~\ref{sec:impl}).
+
+\section*{Acknowledgment}
+The authors thank the Department of Computer Science and Engineering, PES University, for supporting this capstone project.
+
+%--------------------------------------------------------------------------------------------
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}
