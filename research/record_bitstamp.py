@@ -2,9 +2,10 @@
 Record live Bitstamp fiat/fiat order books as research quotes.
 
 Writes one JSON quote per line to ``<root>/<YYYY-MM-DD UTC>/bitstamp.jsonl`` --
-the same schema and layout as the app's recorder, but a separate file, so the
-Kraken recording (``spot.jsonl``) is never touched. The root defaults to
-``ARBEX_RECORD_DIR`` when set, else ``research/recordings``.
+the same schema and day layout as the app's recorder, under a SEPARATE root. It must
+not write into the app's recordings root: the pre-registered loaders (for example
+``research/run_h6b.py``) read every ``*.jsonl`` in a day folder there as quotes.
+The root defaults to ``ARBEX_BITSTAMP_DIR`` when set, else ``research/recordings_bitstamp``.
 
 Usage:
     python -m research.record_bitstamp --pairs eurusd,gbpusd
@@ -377,14 +378,15 @@ async def record(url: str, pairs: Sequence[str], writer: LineWriter, stats: Stat
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m research.record_bitstamp",
-        description="Record Bitstamp fiat/fiat order books next to the app's recordings.")
+        description="Record Bitstamp fiat/fiat order books under their own root (never the app's recordings root).")
     parser.add_argument(
         "--pairs", default=None,
         help="comma-separated Bitstamp pairs (default: discovered fiat/fiat pairs, "
              f"else {','.join(DEFAULT_PAIRS)})")
     parser.add_argument(
-        "--root", default=os.environ.get("ARBEX_RECORD_DIR", "research/recordings"),
-        help="recordings root (default: ARBEX_RECORD_DIR or research/recordings)")
+        "--root", default=os.environ.get("ARBEX_BITSTAMP_DIR", "research/recordings_bitstamp"),
+        help="output root (default: ARBEX_BITSTAMP_DIR or research/recordings_bitstamp); "
+             "never the app's recordings root, whose day folders the pre-registered loaders read")
     parser.add_argument(
         "--duration-s", type=float, default=None,
         help="stop after N seconds (default: run until interrupted)")

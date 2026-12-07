@@ -10,7 +10,7 @@ modify the app's feed modules and never touches `spot.jsonl`.
 One JSON quote per line, same schema as the app's recorder, in a separate file:
 
 ```
-research/recordings/<YYYY-MM-DD UTC>/bitstamp.jsonl
+research/recordings_bitstamp/<YYYY-MM-DD UTC>/bitstamp.jsonl
 ```
 
 - `provider` = `bitstamp`, `exchange` = `BITSTAMP`
@@ -20,10 +20,11 @@ research/recordings/<YYYY-MM-DD UTC>/bitstamp.jsonl
 - `depth` = top five bid and ask levels
 - The file rolls over to a new date folder at UTC midnight; every line is flushed.
 
-The root is `ARBEX_RECORD_DIR` when that environment variable is set (the same
-override the app uses), otherwise `research/recordings`. `--root` wins over both.
-Because the file name is `bitstamp.jsonl`, the app's own recorder writing
-`spot.jsonl` into the same day folder is unaffected.
+The root is `ARBEX_BITSTAMP_DIR` when that environment variable is set, otherwise
+`research/recordings_bitstamp`. `--root` wins over both. Never point it at the app's
+recordings root (`ARBEX_RECORD_DIR`, `research/recordings`, or `/var/lib/arbex/recordings`
+on the cloud server): the pre-registered loaders (for example `research/run_h6b.py`) read
+every `*.jsonl` in a day folder there as quotes, so a Bitstamp file would enter those samples.
 
 ## Running it next to the app
 
@@ -36,8 +37,8 @@ python -m research.record_bitstamp
 # only these pairs, for 20 seconds
 python -m research.record_bitstamp --pairs eurusd,gbpusd --duration-s 20
 
-# same recordings root as the app (default already honours ARBEX_RECORD_DIR)
-python -m research.record_bitstamp --root research/recordings
+# a custom output root (never the app's recordings root)
+python -m research.record_bitstamp --root D:rbexitstamp
 ```
 
 Options:
@@ -45,7 +46,7 @@ Options:
 | Option | Meaning |
 |---|---|
 | `--pairs eurusd,gbpusd` | Pairs to record. Default: discovered fiat/fiat pairs, else `eurusd,gbpusd`. |
-| `--root PATH` | Recordings root. Default: `ARBEX_RECORD_DIR`, else `research/recordings`. |
+| `--root PATH` | Output root. Default: `ARBEX_BITSTAMP_DIR`, else `research/recordings_bitstamp`. Never the app's recordings root. |
 | `--duration-s N` | Stop after N seconds. Default: run until interrupted. |
 | `--no-discover` | Skip the startup `trading-pairs-info` request and use `--pairs`. |
 
