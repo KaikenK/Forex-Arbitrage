@@ -15,7 +15,7 @@
 
 \begin{document}
 
-\title{Arbex: A Decoupled Machine-Learning Architecture for News-Aware Cross-Venue FX Arbitrage Monitoring, with a Pre-Registered Evaluation}
+\title{Arbex: A Decoupled Machine-Learning Architecture for News-Aware Cross-Venue FX Monitoring, with Tradable-Quote Arbitrage Tests and a Protocol-Logged Evaluation}
 
 \newcommand{\authorbox}[3]{\begin{tabular}[t]{@{}c@{}}
 #1\\ \textit{#2}\\ \textit{PES University}\\ Bengaluru, India\\ #3
@@ -35,22 +35,23 @@
 \maketitle
 
 \begin{abstract}
-A cross-venue foreign-exchange (FX) arbitrage monitor can find crossed quotes quickly, but it cannot tell which
-of them news has made unreliable, and a language model placed in the detection path can make it slow. We describe
+A cross-venue foreign-exchange (FX) monitor can flag crossed quotes quickly, but it cannot tell which of them can be
+traded or which news has made unreliable, and a language model placed in the detection path can make it slow. We describe
 Arbex, a system that keeps a FinBERT-based semantic service outside the detection path, lets news only lower a
-gap's confidence by a capped amount, and presents the result in a plain-language retail dashboard whose money
-figures are hypothetical. We evaluate what the machine-learning layer adds under a pre-registered protocol. After a
-scheduled release, a fixed theory rule calls the direction of the 15-minute reaction right 68.4\% of the time
-(1,385 releases, 76 out-of-sample months) and a learned model 63.5\%; from the moment an article can be read the
-direction is a coin toss (48.8\%). Headline activity predicts the size of the next move and replicates out of
-sample, but 61 to 72\% of the effect is shared with recent volatility. News channels gave no ranking gain in a
-live recording. A detected gap reaches a browser in a median 3.5\,ms. Of 744 gaps on one recorded day, none
-is worth taking at a retail fee of 0.20\% per leg. We also report four silent data errors that changed conclusions.
+gap's confidence by a capped amount, and explains each gap in a plain-language retail dashboard. Under a protocol logged
+before results, a fixed theory rule calls the direction of the 15-minute reaction to a scheduled release right 68.4\% of
+the time (1,385 releases, 76 out-of-sample months) and a learned model 63.5\%; from the moment an article can be read the
+direction is a coin toss (48.8\%). Headline activity predicts the size of the next move, but 61 to 72\% of the effect is
+shared with recent volatility, and adding the news risk channel slightly lowered live ranking AUC (0.918 to 0.908).
+Quotes are a median 948\,ms old when compared; a detected gap then reaches a browser in 3.5\,ms. Tested against tradable
+quotes from Dukascopy and Bitstamp, Kraken's EUR/USD book sat 1.9 to 8.1 pips from the interbank price, so most detected
+gaps were real crossings, yet none of 1,012 crossed-quote episodes paid at the 0.20\% fee an FX-only account pays.
+We also report four silent data errors that changed conclusions.
 \end{abstract}
 
 \begin{IEEEkeywords}
-foreign exchange, arbitrage detection, news analytics, FinBERT, microservice architecture, calibration,
-pre-registration
+foreign exchange, arbitrage detection, market microstructure, news analytics, FinBERT, microservice architecture,
+calibration, reproducibility
 \end{IEEEkeywords}
 
 %--------------------------------------------------------------------------------------------
@@ -70,9 +71,10 @@ strategy. The paper makes four contributions:
 gap's confidence, and is capped when it lowers it (Section~\ref{sec:arch}).
 \item A retail interface that explains each gap in plain language and values it only under stated, editable
 assumptions (Section~\ref{sec:ui}).
-\item A pre-registered evaluation of what the learned layer adds for direction, move size, calibration and ranking,
+\item A protocol-logged evaluation of what the learned layer adds for direction, move size, calibration and ranking,
 including results that went against our expectation (Sections~\ref{sec:method} and~\ref{sec:results}).
-\item A measured account of system latency, of fees, of a real release (4 December 2026), and of four silent data errors
+\item A test of the detected gaps against tradable quotes from two further venues, with published fees and quoted
+depth, and a measured account of system latency, of a real release (4 December 2026), and of four silent data errors
 (Section~\ref{sec:results}).
 \end{enumerate}
 
@@ -93,8 +95,8 @@ embeddings~\cite{reimers2019} provide novelty, and GDELT~\cite{leetaru2013} supp
 
 \emph{Statistical practice.} We use cluster-robust inference~\cite{cameronmiller2015}, false-discovery control~\cite{bh1995},
 split-conformal intervals~\cite{lei2018}, calibration error~\cite{guo2017} and pre-registration~\cite{nosek2018}.
-The gap this paper addresses is the combination: a deployed system whose news layer was registered and tested
-before it was trusted, with negative results reported.
+The gap this paper addresses is the combination: a deployed system whose news layer was tested under a logged
+protocol before it was trusted, whose gaps were checked against tradable quotes, and whose negative results are reported.
 
 %--------------------------------------------------------------------------------------------
 \section{System Architecture}\label{sec:arch}
@@ -201,8 +203,9 @@ and any sample that fails a sanity check is withdrawn and recollected rather tha
 %--------------------------------------------------------------------------------------------
 \section{Evaluation Method}\label{sec:method}
 Hypotheses, metrics, baselines and stop rules were fixed in a dated, append-only, version-controlled protocol log
-before results; every deviation is logged. This is an internal log, not an external registry. Table~\ref{tab:data}
-lists the data.
+before results; every deviation is logged. This is an internal log, not an external registry. The tradable-quote test
+(Section~\ref{sec:tradable}) was added after an internal review, and its fee settings were changed after a first run was
+seen; it is exploratory, and both runs are reported. Table~\ref{tab:data} lists the data.
 
 \begin{table}[t]\centering\footnotesize
 \caption{Data sets.}\label{tab:data}
@@ -214,6 +217,7 @@ Unscheduled news & 955,570 distinct GDELT headlines (Oct 2019--Apr 2025); 250,50
 Live recording & 37,604 Kraken--TrueFX gaps, 25 Oct--6 Nov 2026, each with its news snapshot\\
 Recorded day & 26 Nov 2026: 4,209 detections forming 744 gap episodes\\
 Release case & 4 Dec 2026 US employment report, captured once a second\\
+Tradable quotes & Dukascopy bid/ask ticks joined to the live sessions of 17 Nov and 7 Dec 2026 (Kraken, TrueFX) and to EUR/USD windows of 26 Nov and 4 Dec; Bitstamp order books recorded live on 7 Dec\\
 \bottomrule
 \end{tabular}
 \end{adjustbox}
@@ -289,7 +293,7 @@ $p=0.0005$) and is reported as not supported.
 \subsection{Live ranking}
 The outcome is whether a gap is still crossed at the next poll, about a second on (Table~\ref{tab:rank}). Adding the news channels
 did not improve ranking: in the locked window the risk and direction channels slightly lowered AUC (0.918 to 0.908 and 0.906), the window channel was
-indistinguishable from the detector, and in the later extension every interval of a difference contained zero. A pre-registered news-as-risk test
+indistinguishable from the detector, and in the later extension every interval of a difference contained zero. A news-as-risk test logged before its data
 (C40) was not supported, and its main comparison could not be run because the calendar archive held a single week. These results cannot say whether news helps rank gaps that
 could really be traded: crosses persisted 97.8 to 98.3\% of the time, and persistence rewards the stale gaps a news-aware ranker ought to distrust.
 The deployed models' live calls were also uninformative: the first text model was right on 44.4\% of 124 calls over four days.
@@ -310,25 +314,52 @@ Detector only & 0.918 & 0.948 & 0.815\\
 \end{adjustbox}
 \end{table}
 
-\subsection{Fees and the value of detected gaps}
-Table~\ref{tab:fees} values the 744 gaps of 26 November under two fee assumptions, each gap taken once at \$1 million. At an assumed
-institutional cost of \$5 per \$1 million per leg, 585 gaps pay and the day nets about \$8,500, roughly \$15 per million traded. At
-Kraken's retail fee of 0.20\% per leg, about 21.6 pips per leg on EUR/USD, none does. The TrueFX side of every gap is an indicative price that cannot be traded, and the
-product therefore presents gaps as a measurement of when and why prices diverge, not as a source of retail profit.
+\subsection{Are the gaps tradable?}\label{sec:tradable}
+Every gap above has an indicative TrueFX price on one side. To test whether the crossings could be traded, we replaced
+TrueFX with two venues whose quotes are firm: Dukascopy, whose bid and ask ticks are public, and Bitstamp, a crypto
+exchange with EUR/USD and GBP/USD order books, recorded live on 7 December. A cross exists when one venue's bid exceeds
+the other's ask with both quotes under 1\,s old; crosses of one pair and direction less than 3\,s apart form an episode,
+valued once at its first quote for \$1 million. Dukascopy's clock is aligned to ours by the lag that maximises the
+correlation of one-second price changes.
+
+TrueFX and Dukascopy agree closely: their mid prices differ by at most 0.07 pip on average on every pair and day (standard
+deviation 0.10 to 0.44 pip), so both the data and the clocks are sound. Kraken sits on its own offset (Table~\ref{tab:trade}):
+1.9 to 8.1 pips below the interbank price on EUR/USD depending on the day, steady within a day (standard deviation 0.24 to
+1.26 pips), and 4.8 to 8.5 pips on GBP/USD and USD/CHF. Bitstamp shared it: on 7 December the two crypto venues were 1.0 to
+1.2 pips apart while both were 6 to 9 pips from Dukascopy, which fits persistent price differences between crypto
+exchanges and other markets~\cite{makarov2020}. Kraken's USD/JPY book was quoted 430 to 474 pips wide in both sessions and
+is excluded as a feed defect.
+
+The offset makes most crossings real: 60 to 76\% of the detector's Kraken--TrueFX gaps in the two sessions had a
+same-direction executable cross against Dukascopy within 1\,s, and the crosses persisted for seconds. They do not pay at
+retail. Kraken's published FX fee is 0.20\% per leg, and fiat-to-fiat trades do not count toward the volume that lowers
+it, so an account that trades only FX pays about 21 pips per leg; none of the 1,012 episodes was profitable at that fee,
+with Dukascopy's published \$35 per \$1 million. The median episode breaks even at a Kraken fee of 0.011 to 0.058\% per
+leg, a tier that needs \$500,000 to \$10 million of monthly crypto volume. Even then the quoted size limits the value:
+Kraken's best quote held a median \$515 (17 Nov) and \$310 (7 Dec), and taking only that size, the 836 episodes with a
+recorded book are worth \$1,000 in total at the \$1 million tier and \$1,487 at Kraken's best published fee. Between
+Kraken and Bitstamp the 84 episodes had a median of 1.3 pips. A first run that assumed \$5 per \$1 million per leg on
+Kraken, a fee Kraken does not publish, gave \$209,727 on 17 November at \$1 million per episode and \$256 at the quoted
+size; we report it because the fee settings were changed after it was seen.
 
 \begin{table}[t]\centering\footnotesize
-\caption{Hypothetical value of the gaps of 26 November 2026 (\$1 million per gap).}\label{tab:fees}
+\caption{Kraken against tradable Dukascopy quotes (quotes under 1\,s old, \$1 million per episode).}\label{tab:trade}
 \begin{adjustbox}{max width=\columnwidth}
-\begin{tabular}{@{}lrr@{}}
+\begin{tabular}{@{}lrrrr@{}}
 \toprule
- & \$5 per \$1M per leg & Retail 0.20\% per leg\\
+ & 17 Nov & 26 Nov$^{a}$ & 4 Dec$^{a}$ & 7 Dec\\
 \midrule
-Gaps worth more than fees & 585 of 744 & 0 of 744\\
-Net made (hypothetical) & \$8,505 & \$0 (none taken)\\
-Net if every gap were taken & \$8,205 & $-\$1{,}719{,}205$\\
+Kraken $-$ Dukascopy, EUR/USD (pips) & $-3.70$ & $-1.91$ & $-4.80$ & $-8.14$\\
+TrueFX $-$ Dukascopy, EUR/USD (pips) & $+0.05$ & $-0.07$ & $0.00$ & $-0.01$\\
+Crossed-quote episodes & 449 & 163 & 13 & 387\\
+Median cross (pips) & 4.5 & 1.6 & 3.0 & 6.7\\
+Break-even Kraken fee per leg (median) & 0.031\% & 0.011\% & 0.024\% & 0.058\%\\
+Profitable at Kraken 0.20\% / 0.02\% / 0.001\%$^{b}$ & 0/448/449 & 0/2/163 & 0/12/13 & 0/387/387\\
 \bottomrule
 \end{tabular}
-\end{adjustbox}
+\end{adjustbox}\\[0.5ex]
+\parbox{\columnwidth}{\scriptsize $^{a}$EUR/USD windows of 45 and 40 minutes without recorded depth; 17 Nov and 7 Dec cover
+EUR/USD, GBP/USD and USD/CHF. $^{b}$Dukascopy at \$35 per \$1 million per side (\$5 with Kraken's best tier).}
 \end{table}
 
 \subsection{Case study: US employment report, 4 December 2026}
@@ -358,21 +389,22 @@ For a system that reads articles, the direction an article reports belongs to a 
 The value of news therefore lies more in timing and risk than in direction, such as warning that a release is due, measuring how prices reacted, and explaining why gaps cluster and quotes go stale around releases~\cite{foucault2017}.
 Bounding the language model's influence, and keeping it out of the detection path, was inexpensive and removed a class of failure: a slow model cannot delay a price comparison.
 
-For a retail user the practical consequence is about presentation more than prediction. A monitor that shows a gap without its fee, its age and its likely cause invites the reading that gaps are free money, which on our recorded day they were not.
+For a retail user the practical consequence is about presentation more than prediction. A monitor that shows a gap without its fee, its age and its likely cause invites the reading that gaps are free money, which on our recorded days they were not.
+Against tradable quotes, most detected gaps were real crossings of a crypto venue's offset from the interbank price: executable at the best quote, but too small for the fee an FX-only account pays and too thin to scale.
 Showing the hypothetical value beside the fee assumption, and leaving out gaps that look like a lagging venue, turns the same detector into an explanation of why prices diverge.
-For researchers, the pre-registered design mattered because most of the expected effects did not appear: a learned direction model, a semantic novelty score and a news-aware ranking all failed their tests, and each would have looked plausible in an unregistered exploratory run.
+For researchers, the protocol-logged design mattered because most of the expected effects did not appear: a learned direction model, a semantic novelty score and a news-aware ranking all failed their tests, and each would have looked plausible in an unregistered exploratory run.
 
 The results are limited. The intraday analysis covers four major pairs because no free intraday history exists for USD/INR, which is analysed daily only. The GDELT headlines are English-only and start in October 2019.
-The delay scan and the volatility control are exploratory with uncorrected comparisons. The live evidence comes partly from an indicative feed, spans two to eight recorded days depending on the test, and was gathered while one venue was often degraded; the persistence outcome does not measure tradability.
-The product evidence rests on single days and one release, all recorded on one laptop and network. The protocol log is version-controlled but not held by an outside registry. The offline detection test recovered only 11.2\% of planted events and its cause is unknown.
+The delay scan and the volatility control are exploratory with uncorrected comparisons. The live ranking evidence comes from an indicative feed, spans two to eight recorded days depending on the test, and was gathered while one venue was often degraded; the persistence outcome does not measure tradability. The tradable-quote test covers two sessions and two short windows, uses aggregated Dukascopy ticks and an estimated clock lag, has recorded depth only on Kraken's side, does not model capital-transfer or counterparty frictions, and applies no fee to Bitstamp, whose schedule we could not verify.
+The product evidence rests on single days and one release, all recorded on one laptop and network. The protocol log is version-controlled but not held by an outside registry, and the tradable-quote test was added after a review. The offline detection test recovered only 11.2\% of planted events and its cause is unknown.
 
 \emph{Threats to validity.} Internal validity is limited by the exploratory scans, whose uncorrected tests can only suggest effects. Construct validity is limited by using next-poll persistence as the ranking outcome, which favours stale gaps.
-External validity is limited by four major pairs standing in for USD/INR, by an English-only news source, and by a short live window recorded during one venue's degraded periods; the results should not be read as holding for other venues, other years or executable prices.
+External validity is limited by four major pairs standing in for USD/INR, by an English-only news source, and by a short live window recorded during one venue's degraded periods; the results should not be read as holding for other venues or other years, and executable prices were tested only on the sessions above.
 
 \section{Conclusion}
 Arbex shows that a machine-learning news layer can be added to a cross-venue FX arbitrage monitor without slowing detection or overstating confidence, and that what the layer adds is narrower than expected.
 Direction is predictable only immediately after a scheduled release, not once an article can be read; headline activity predicts move size but overlaps with recent volatility; and news gave no ranking gain in a small live recording.
-Fees, not detection, decide whether gaps are worth taking: none was at a retail fee. Future work is to judge ranking by whether a gap is still tradable on fresh quotes, to stream Kraken instead of polling, to find the cause of the low recall in the offline test, and to repeat the study on NSE and BSE currency futures for USD/INR.
+Against tradable quotes, the detected gaps were mostly a crypto venue's steady offset from the interbank price: executable at the best quote, but unprofitable at the fee an FX-only account pays and limited by thin quoted size at any fee. Future work is to judge ranking by whether a gap is still tradable on fresh quotes, to stream Kraken instead of polling, to find the cause of the low recall in the offline test, and to repeat the study on NSE and BSE currency futures for USD/INR.
 The code, result artifacts with SHA-256 hashes, and the protocol log are available as a reproducibility package (Section~\ref{sec:impl}).
 
 \section*{Acknowledgment}
