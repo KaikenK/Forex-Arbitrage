@@ -1,0 +1,939 @@
+{
+  "input": {
+    "kind": "session",
+    "name": "2026-12-07_bitstamp",
+    "path": "research\\recordings\\2026-12-07",
+    "venue_b": "bitstamp",
+    "pairs": [
+      "EUR/USD",
+      "GBP/USD"
+    ],
+    "start_ms": 1796638490023,
+    "end_ms": 1796642454208,
+    "quotes": {
+      "EUR/USD": {
+        "kraken": 2887,
+        "bitstamp": 7059
+      },
+      "GBP/USD": {
+        "kraken": 2887,
+        "bitstamp": 1899
+      }
+    }
+  },
+  "config": {
+    "venue_b": "bitstamp",
+    "primary_max_age_ms": 1000,
+    "max_age_values_ms": [
+      250,
+      1000,
+      3000
+    ],
+    "episode_tolerance_ms": 3000,
+    "notional_base_units": 1000000.0,
+    "fee_scenarios": {},
+    "fee_labels": {},
+    "fees_verified_on": "2026-12-07",
+    "fee_sources": {
+      "kraken": [
+        "https://www.kraken.com/pro/fees",
+        "https://support.kraken.com/articles/360039299431-how-do-stablecoin-fx-fees-work"
+      ],
+      "dukascopy": [
+        "https://www.dukascopy.com/swiss/english/about/fee-schedule/"
+      ]
+    },
+    "kraken_fx_taker_tiers": [
+      {
+        "tier": "$0+",
+        "min_30d_crypto_volume_usd": 0.0,
+        "kraken_fee_per_leg": 0.002
+      },
+      {
+        "tier": "$50K+",
+        "min_30d_crypto_volume_usd": 50000.0,
+        "kraken_fee_per_leg": 0.0016
+      },
+      {
+        "tier": "$100K+",
+        "min_30d_crypto_volume_usd": 100000.0,
+        "kraken_fee_per_leg": 0.0012
+      },
+      {
+        "tier": "$250K+",
+        "min_30d_crypto_volume_usd": 250000.0,
+        "kraken_fee_per_leg": 0.0008
+      },
+      {
+        "tier": "$500K+",
+        "min_30d_crypto_volume_usd": 500000.0,
+        "kraken_fee_per_leg": 0.0004
+      },
+      {
+        "tier": "$1M+",
+        "min_30d_crypto_volume_usd": 1000000.0,
+        "kraken_fee_per_leg": 0.0002
+      },
+      {
+        "tier": "$10M+",
+        "min_30d_crypto_volume_usd": 10000000.0,
+        "kraken_fee_per_leg": 0.0001
+      },
+      {
+        "tier": "$100M+",
+        "min_30d_crypto_volume_usd": 100000000.0,
+        "kraken_fee_per_leg": 1e-05
+      }
+    ],
+    "dukascopy_swfx_usd_per_million": [
+      35,
+      33,
+      30,
+      25,
+      18,
+      16,
+      15,
+      14,
+      10,
+      5
+    ],
+    "breakeven_dukascopy_fee_per_leg": null,
+    "fee_note": "unverified: Bitstamp fees were not checked, so no fee scenario is applied to Bitstamp legs",
+    "lag_search_ms": 5000,
+    "lag_step_ms": 10,
+    "lag_sensitivity_ms": null,
+    "old_gap_window_ms": 1000,
+    "persistence_horizons_ms": [
+      1000,
+      2000,
+      5000
+    ],
+    "excluded_pairs": []
+  },
+  "clock_alignment": {
+    "definition": "lag_ms is added to Bitstamp timestamps to put them on the Kraken (local receive) clock; Kraken and Bitstamp share the local clock, so the search is reported only and lag 0 is applied",
+    "per_pair": {
+      "EUR/USD": {
+        "lag_ms": 2150,
+        "correlation": 0.067262,
+        "points": 3959,
+        "applied_lag_ms": 0
+      },
+      "GBP/USD": {
+        "lag_ms": 1100,
+        "correlation": 0.18041,
+        "points": 3958,
+        "applied_lag_ms": 0
+      }
+    }
+  },
+  "quote_quality": {
+    "EUR/USD": {
+      "kraken": {
+        "n": 2887,
+        "median": 0.2,
+        "p10": 0.1,
+        "p90": 0.5
+      },
+      "dukascopy": {
+        "n": 7059,
+        "median": 0.7,
+        "p10": 0.1,
+        "p90": 3.6
+      },
+      "kraken_share_over_10x_dukascopy": 0.0
+    },
+    "GBP/USD": {
+      "kraken": {
+        "n": 2887,
+        "median": 0.3,
+        "p10": 0.1,
+        "p90": 0.6
+      },
+      "dukascopy": {
+        "n": 1899,
+        "median": 14.7,
+        "p10": 12.3,
+        "p90": 15.5
+      },
+      "kraken_share_over_10x_dukascopy": 0.0
+    }
+  },
+  "venue_basis": {
+    "EUR/USD": {
+      "n": 2160,
+      "mean_pips": 1.2,
+      "sd_pips": 1.68,
+      "first_half_mean_pips": 0.22,
+      "second_half_mean_pips": 2.19
+    },
+    "GBP/USD": {
+      "n": 938,
+      "mean_pips": 0.98,
+      "sd_pips": 0.7,
+      "first_half_mean_pips": 0.94,
+      "second_half_mean_pips": 1.01
+    }
+  },
+  "results": {
+    "250": {
+      "max_age_ms": 250,
+      "excluded_pairs": [],
+      "crosses": 1502,
+      "episodes": 183,
+      "size_pips": {
+        "n": 183,
+        "median": 2.0,
+        "p90": 3.9,
+        "max": 5.0
+      },
+      "persistence": {
+        "1s": {
+          "share": 0.9672,
+          "persisted": 177,
+          "available": 183
+        },
+        "2s": {
+          "share": 0.9563,
+          "persisted": 175,
+          "available": 183
+        },
+        "5s": {
+          "share": 0.8852,
+          "persisted": 162,
+          "available": 183
+        }
+      },
+      "old_detector": {
+        "gaps": 1550,
+        "matched": 56,
+        "skipped_pairs": 0,
+        "share": 0.0361
+      },
+      "gross_usd": 35300.0,
+      "fee_scenarios": {},
+      "breakeven": {
+        "episodes": 183,
+        "total_fee_pips": {
+          "n": 183,
+          "median": 2.0,
+          "p90": 3.9
+        },
+        "total_fee_pct_of_notional": {
+          "n": 183,
+          "median": 0.018416,
+          "p90": 0.035905
+        },
+        "other_fee_per_leg": null,
+        "kraken_fee_per_leg_pct": null,
+        "tiers": null
+      },
+      "depth": {
+        "episodes": 183,
+        "with_depth": 183,
+        "qty_base": {
+          "n": 183,
+          "median": 1214.0,
+          "p90": 45677.8
+        },
+        "qty_usd": {
+          "n": 183,
+          "median": 1318.42,
+          "p90": 49600.48
+        },
+        "below_notional": 183
+      },
+      "by_pair": {
+        "EUR/USD": {
+          "kraken_quotes": 2887,
+          "dukascopy_quotes": 7059,
+          "crosses": 1502,
+          "episodes": 183,
+          "size_pips": {
+            "n": 183,
+            "median": 2.0,
+            "p90": 3.9,
+            "max": 5.0
+          },
+          "persistence": {
+            "1s": {
+              "share": 0.9672,
+              "persisted": 177,
+              "available": 183
+            },
+            "2s": {
+              "share": 0.9563,
+              "persisted": 175,
+              "available": 183
+            },
+            "5s": {
+              "share": 0.8852,
+              "persisted": 162,
+              "available": 183
+            }
+          },
+          "old_detector": {
+            "gaps": 1159,
+            "matched": 56,
+            "skipped_pairs": 0,
+            "share": 0.0483
+          },
+          "gross_usd": 35300.0,
+          "fee_scenarios": {},
+          "breakeven": {
+            "episodes": 183,
+            "total_fee_pips": {
+              "n": 183,
+              "median": 2.0,
+              "p90": 3.9
+            },
+            "total_fee_pct_of_notional": {
+              "n": 183,
+              "median": 0.018416,
+              "p90": 0.035905
+            },
+            "other_fee_per_leg": null,
+            "kraken_fee_per_leg_pct": null,
+            "tiers": null
+          },
+          "depth": {
+            "episodes": 183,
+            "with_depth": 183,
+            "qty_base": {
+              "n": 183,
+              "median": 1214.0,
+              "p90": 45677.8
+            },
+            "qty_usd": {
+              "n": 183,
+              "median": 1318.42,
+              "p90": 49600.48
+            },
+            "below_notional": 183
+          }
+        },
+        "GBP/USD": {
+          "kraken_quotes": 2887,
+          "dukascopy_quotes": 1899,
+          "crosses": 0,
+          "episodes": 0,
+          "size_pips": {
+            "n": 0,
+            "median": null,
+            "p90": null,
+            "max": null
+          },
+          "persistence": {
+            "1s": {
+              "share": null,
+              "persisted": 0,
+              "available": 0
+            },
+            "2s": {
+              "share": null,
+              "persisted": 0,
+              "available": 0
+            },
+            "5s": {
+              "share": null,
+              "persisted": 0,
+              "available": 0
+            }
+          },
+          "old_detector": {
+            "gaps": 391,
+            "matched": 0,
+            "skipped_pairs": 0,
+            "share": 0.0
+          },
+          "gross_usd": 0,
+          "fee_scenarios": {},
+          "breakeven": {
+            "episodes": 0,
+            "total_fee_pips": {
+              "n": 0,
+              "median": null,
+              "p90": null
+            },
+            "total_fee_pct_of_notional": {
+              "n": 0,
+              "median": null,
+              "p90": null
+            },
+            "other_fee_per_leg": null,
+            "kraken_fee_per_leg_pct": null,
+            "tiers": null
+          },
+          "depth": {
+            "episodes": 0,
+            "with_depth": 0,
+            "qty_base": {
+              "n": 0,
+              "median": null,
+              "p90": null
+            },
+            "qty_usd": {
+              "n": 0,
+              "median": null,
+              "p90": null
+            },
+            "below_notional": 0
+          }
+        }
+      }
+    },
+    "1000": {
+      "max_age_ms": 1000,
+      "excluded_pairs": [],
+      "crosses": 4346,
+      "episodes": 84,
+      "size_pips": {
+        "n": 84,
+        "median": 1.3,
+        "p90": 3.45,
+        "max": 4.8
+      },
+      "persistence": {
+        "1s": {
+          "share": 0.9762,
+          "persisted": 82,
+          "available": 84
+        },
+        "2s": {
+          "share": 0.9405,
+          "persisted": 79,
+          "available": 84
+        },
+        "5s": {
+          "share": 0.7738,
+          "persisted": 65,
+          "available": 84
+        }
+      },
+      "old_detector": {
+        "gaps": 1550,
+        "matched": 71,
+        "skipped_pairs": 0,
+        "share": 0.0458
+      },
+      "gross_usd": 12660.0,
+      "fee_scenarios": {},
+      "breakeven": {
+        "episodes": 84,
+        "total_fee_pips": {
+          "n": 84,
+          "median": 1.3,
+          "p90": 3.45
+        },
+        "total_fee_pct_of_notional": {
+          "n": 84,
+          "median": 0.011971,
+          "p90": 0.031778
+        },
+        "other_fee_per_leg": null,
+        "kraken_fee_per_leg_pct": null,
+        "tiers": null
+      },
+      "depth": {
+        "episodes": 84,
+        "with_depth": 84,
+        "qty_base": {
+          "n": 84,
+          "median": 1382.5,
+          "p90": 46049.9
+        },
+        "qty_usd": {
+          "n": 84,
+          "median": 1501.42,
+          "p90": 49999.72
+        },
+        "below_notional": 84
+      },
+      "by_pair": {
+        "EUR/USD": {
+          "kraken_quotes": 2887,
+          "dukascopy_quotes": 7059,
+          "crosses": 4346,
+          "episodes": 84,
+          "size_pips": {
+            "n": 84,
+            "median": 1.3,
+            "p90": 3.45,
+            "max": 4.8
+          },
+          "persistence": {
+            "1s": {
+              "share": 0.9762,
+              "persisted": 82,
+              "available": 84
+            },
+            "2s": {
+              "share": 0.9405,
+              "persisted": 79,
+              "available": 84
+            },
+            "5s": {
+              "share": 0.7738,
+              "persisted": 65,
+              "available": 84
+            }
+          },
+          "old_detector": {
+            "gaps": 1159,
+            "matched": 71,
+            "skipped_pairs": 0,
+            "share": 0.0613
+          },
+          "gross_usd": 12660.0,
+          "fee_scenarios": {},
+          "breakeven": {
+            "episodes": 84,
+            "total_fee_pips": {
+              "n": 84,
+              "median": 1.3,
+              "p90": 3.45
+            },
+            "total_fee_pct_of_notional": {
+              "n": 84,
+              "median": 0.011971,
+              "p90": 0.031778
+            },
+            "other_fee_per_leg": null,
+            "kraken_fee_per_leg_pct": null,
+            "tiers": null
+          },
+          "depth": {
+            "episodes": 84,
+            "with_depth": 84,
+            "qty_base": {
+              "n": 84,
+              "median": 1382.5,
+              "p90": 46049.9
+            },
+            "qty_usd": {
+              "n": 84,
+              "median": 1501.42,
+              "p90": 49999.72
+            },
+            "below_notional": 84
+          }
+        },
+        "GBP/USD": {
+          "kraken_quotes": 2887,
+          "dukascopy_quotes": 1899,
+          "crosses": 0,
+          "episodes": 0,
+          "size_pips": {
+            "n": 0,
+            "median": null,
+            "p90": null,
+            "max": null
+          },
+          "persistence": {
+            "1s": {
+              "share": null,
+              "persisted": 0,
+              "available": 0
+            },
+            "2s": {
+              "share": null,
+              "persisted": 0,
+              "available": 0
+            },
+            "5s": {
+              "share": null,
+              "persisted": 0,
+              "available": 0
+            }
+          },
+          "old_detector": {
+            "gaps": 391,
+            "matched": 0,
+            "skipped_pairs": 0,
+            "share": 0.0
+          },
+          "gross_usd": 0,
+          "fee_scenarios": {},
+          "breakeven": {
+            "episodes": 0,
+            "total_fee_pips": {
+              "n": 0,
+              "median": null,
+              "p90": null
+            },
+            "total_fee_pct_of_notional": {
+              "n": 0,
+              "median": null,
+              "p90": null
+            },
+            "other_fee_per_leg": null,
+            "kraken_fee_per_leg_pct": null,
+            "tiers": null
+          },
+          "depth": {
+            "episodes": 0,
+            "with_depth": 0,
+            "qty_base": {
+              "n": 0,
+              "median": null,
+              "p90": null
+            },
+            "qty_usd": {
+              "n": 0,
+              "median": null,
+              "p90": null
+            },
+            "below_notional": 0
+          }
+        }
+      }
+    },
+    "3000": {
+      "max_age_ms": 3000,
+      "excluded_pairs": [],
+      "crosses": 5824,
+      "episodes": 28,
+      "size_pips": {
+        "n": 28,
+        "median": 0.2,
+        "p90": 2.12,
+        "max": 3.1
+      },
+      "persistence": {
+        "1s": {
+          "share": 0.8929,
+          "persisted": 25,
+          "available": 28
+        },
+        "2s": {
+          "share": 0.8214,
+          "persisted": 23,
+          "available": 28
+        },
+        "5s": {
+          "share": 0.6786,
+          "persisted": 19,
+          "available": 28
+        }
+      },
+      "old_detector": {
+        "gaps": 1550,
+        "matched": 78,
+        "skipped_pairs": 0,
+        "share": 0.0503
+      },
+      "gross_usd": 1700.0,
+      "fee_scenarios": {},
+      "breakeven": {
+        "episodes": 28,
+        "total_fee_pips": {
+          "n": 28,
+          "median": 0.2,
+          "p90": 2.12
+        },
+        "total_fee_pct_of_notional": {
+          "n": 28,
+          "median": 0.001842,
+          "p90": 0.01953
+        },
+        "other_fee_per_leg": null,
+        "kraken_fee_per_leg_pct": null,
+        "tiers": null
+      },
+      "depth": {
+        "episodes": 28,
+        "with_depth": 28,
+        "qty_base": {
+          "n": 28,
+          "median": 928.0,
+          "p90": 24670.4
+        },
+        "qty_usd": {
+          "n": 28,
+          "median": 1007.62,
+          "p90": 26786.6
+        },
+        "below_notional": 28
+      },
+      "by_pair": {
+        "EUR/USD": {
+          "kraken_quotes": 2887,
+          "dukascopy_quotes": 7059,
+          "crosses": 5824,
+          "episodes": 28,
+          "size_pips": {
+            "n": 28,
+            "median": 0.2,
+            "p90": 2.12,
+            "max": 3.1
+          },
+          "persistence": {
+            "1s": {
+              "share": 0.8929,
+              "persisted": 25,
+              "available": 28
+            },
+            "2s": {
+              "share": 0.8214,
+              "persisted": 23,
+              "available": 28
+            },
+            "5s": {
+              "share": 0.6786,
+              "persisted": 19,
+              "available": 28
+            }
+          },
+          "old_detector": {
+            "gaps": 1159,
+            "matched": 78,
+            "skipped_pairs": 0,
+            "share": 0.0673
+          },
+          "gross_usd": 1700.0,
+          "fee_scenarios": {},
+          "breakeven": {
+            "episodes": 28,
+            "total_fee_pips": {
+              "n": 28,
+              "median": 0.2,
+              "p90": 2.12
+            },
+            "total_fee_pct_of_notional": {
+              "n": 28,
+              "median": 0.001842,
+              "p90": 0.01953
+            },
+            "other_fee_per_leg": null,
+            "kraken_fee_per_leg_pct": null,
+            "tiers": null
+          },
+          "depth": {
+            "episodes": 28,
+            "with_depth": 28,
+            "qty_base": {
+              "n": 28,
+              "median": 928.0,
+              "p90": 24670.4
+            },
+            "qty_usd": {
+              "n": 28,
+              "median": 1007.62,
+              "p90": 26786.6
+            },
+            "below_notional": 28
+          }
+        },
+        "GBP/USD": {
+          "kraken_quotes": 2887,
+          "dukascopy_quotes": 1899,
+          "crosses": 0,
+          "episodes": 0,
+          "size_pips": {
+            "n": 0,
+            "median": null,
+            "p90": null,
+            "max": null
+          },
+          "persistence": {
+            "1s": {
+              "share": null,
+              "persisted": 0,
+              "available": 0
+            },
+            "2s": {
+              "share": null,
+              "persisted": 0,
+              "available": 0
+            },
+            "5s": {
+              "share": null,
+              "persisted": 0,
+              "available": 0
+            }
+          },
+          "old_detector": {
+            "gaps": 391,
+            "matched": 0,
+            "skipped_pairs": 0,
+            "share": 0.0
+          },
+          "gross_usd": 0,
+          "fee_scenarios": {},
+          "breakeven": {
+            "episodes": 0,
+            "total_fee_pips": {
+              "n": 0,
+              "median": null,
+              "p90": null
+            },
+            "total_fee_pct_of_notional": {
+              "n": 0,
+              "median": null,
+              "p90": null
+            },
+            "other_fee_per_leg": null,
+            "kraken_fee_per_leg_pct": null,
+            "tiers": null
+          },
+          "depth": {
+            "episodes": 0,
+            "with_depth": 0,
+            "qty_base": {
+              "n": 0,
+              "median": null,
+              "p90": null
+            },
+            "qty_usd": {
+              "n": 0,
+              "median": null,
+              "p90": null
+            },
+            "below_notional": 0
+          }
+        }
+      }
+    }
+  },
+  "lag_sensitivity": {},
+  "notes": [
+    "Only executable crosses count: one venue's bid must exceed the other venue's ask.",
+    "Episodes are one hypothetical trade each, valued at the first observation, as in paper_ledger.",
+    "The capped net uses Kraken's recorded top-of-book quantity where depth exists (sessions only).",
+    "Dukascopy and Bitstamp volume fields do not cap size; no latency, slippage or rejection is modelled."
+  ],
+  "truefx_control": {
+    "EUR/USD": {
+      "truefx_quotes": 2887,
+      "truefx_vs_dukascopy_lag": {
+        "lag_ms": -1710,
+        "correlation": 0.646542,
+        "points": 2704
+      },
+      "kraken_vs_truefx_lag": {
+        "lag_ms": 2820,
+        "correlation": 0.163702,
+        "points": 3955
+      },
+      "truefx_minus_dukascopy": {
+        "n": 1268,
+        "mean_pips": -0.01,
+        "sd_pips": 0.15,
+        "first_half_mean_pips": -0.03,
+        "second_half_mean_pips": 0.01
+      },
+      "kraken_minus_truefx": {
+        "n": 2887,
+        "mean_pips": -8.12,
+        "sd_pips": 1.04,
+        "first_half_mean_pips": -8.37,
+        "second_half_mean_pips": -7.87
+      }
+    },
+    "GBP/USD": {
+      "truefx_quotes": 2887,
+      "truefx_vs_dukascopy_lag": {
+        "lag_ms": -1720,
+        "correlation": 0.594596,
+        "points": 2703
+      },
+      "kraken_vs_truefx_lag": {
+        "lag_ms": 2790,
+        "correlation": 0.32385,
+        "points": 3955
+      },
+      "truefx_minus_dukascopy": {
+        "n": 1114,
+        "mean_pips": -0.01,
+        "sd_pips": 0.18,
+        "first_half_mean_pips": -0.01,
+        "second_half_mean_pips": -0.01
+      },
+      "kraken_minus_truefx": {
+        "n": 2887,
+        "mean_pips": -6.23,
+        "sd_pips": 0.51,
+        "first_half_mean_pips": -5.95,
+        "second_half_mean_pips": -6.52
+      }
+    }
+  },
+  "dukascopy_missing_hours_ms": [
+    1796641200000
+  ],
+  "three_way": {
+    "EUR/USD": {
+      "kraken_vs_dukascopy_lag": {
+        "lag_ms": 80,
+        "correlation": 0.149782,
+        "points": 2704
+      },
+      "bitstamp_vs_dukascopy_lag": {
+        "lag_ms": -2020,
+        "correlation": 0.147471,
+        "points": 2762
+      },
+      "kraken_minus_bitstamp": {
+        "n": 2160,
+        "mean_pips": 1.2,
+        "sd_pips": 1.68,
+        "first_half_mean_pips": 0.22,
+        "second_half_mean_pips": 2.19
+      },
+      "kraken_minus_dukascopy": {
+        "n": 1299,
+        "mean_pips": -8.14,
+        "sd_pips": 1.1,
+        "first_half_mean_pips": -8.21,
+        "second_half_mean_pips": -8.06
+      },
+      "bitstamp_minus_dukascopy": {
+        "n": 3461,
+        "mean_pips": -8.67,
+        "sd_pips": 1.65,
+        "first_half_mean_pips": -8.65,
+        "second_half_mean_pips": -8.68
+      }
+    },
+    "GBP/USD": {
+      "kraken_vs_dukascopy_lag": {
+        "lag_ms": -30,
+        "correlation": 0.335499,
+        "points": 2703
+      },
+      "bitstamp_vs_dukascopy_lag": {
+        "lag_ms": -1500,
+        "correlation": 0.242142,
+        "points": 2759
+      },
+      "kraken_minus_bitstamp": {
+        "n": 938,
+        "mean_pips": 0.98,
+        "sd_pips": 0.7,
+        "first_half_mean_pips": 0.94,
+        "second_half_mean_pips": 1.01
+      },
+      "kraken_minus_dukascopy": {
+        "n": 1094,
+        "mean_pips": -6.08,
+        "sd_pips": 0.38,
+        "first_half_mean_pips": -5.95,
+        "second_half_mean_pips": -6.2
+      },
+      "bitstamp_minus_dukascopy": {
+        "n": 834,
+        "mean_pips": -6.98,
+        "sd_pips": 0.73,
+        "first_half_mean_pips": -6.94,
+        "second_half_mean_pips": -7.02
+      }
+    }
+  },
+  "source": {
+    "spot": "research\\recordings\\2026-12-07\\spot.jsonl",
+    "opportunities": "research\\recordings\\2026-12-07\\opportunities.jsonl",
+    "bitstamp_files": [
+      "research\\recordings_bitstamp\\2026-12-07\\bitstamp.jsonl"
+    ]
+  }
+}
