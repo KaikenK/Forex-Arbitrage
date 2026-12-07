@@ -7,6 +7,7 @@ artifacts/*
 artifacts/gdelt_shards/
 recordings/
 recordings_bitstamp/
+cache/
 __pycache__/
 .pytest_cache/
 *.bak
