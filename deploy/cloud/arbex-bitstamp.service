@@ -1,0 +1,17 @@
+[Unit]
+Description=Arbex Bitstamp quote recorder (tracker C46; separate from the pinned app)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=arbex
+Group=arbex
+WorkingDirectory=/opt/arbex/bitstamp
+Environment=PYTHONUNBUFFERED=1
+# Own root, never /var/lib/arbex/recordings: the loaders read every *.jsonl in a day folder there as quotes.
+ExecStart=/opt/arbex/venv/bin/python /opt/arbex/bitstamp/record_bitstamp.py --root /var/lib/arbex/bitstamp
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
